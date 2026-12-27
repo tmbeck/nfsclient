@@ -92,6 +92,12 @@ impl CmdFailure {
         Self::new(cmd, Some(path), e.to_string())
     }
 
+    /// True when the failure is about one path, so a command with several can
+    /// go on with the others.
+    pub fn is_about_a_path(&self) -> bool {
+        self.path.is_some() && !self.interrupted && !self.pipe_closed
+    }
+
     /// True when the command stopped because of Ctrl-C.
     pub fn is_interrupted(&self) -> bool {
         self.interrupted
@@ -409,6 +415,16 @@ impl Session {
         Ok(names.into_iter().map(|n| format!("{dir}{n}")).collect())
     }
 
+    /// Expands every path of a command, in the order given. A pattern without a
+    /// match fails here, before the command has done anything.
+    pub(super) fn expand_all(&mut self, cmd: &str, args: &[Word]) -> CmdResult<Vec<String>> {
+        let mut paths = Vec::new();
+        for arg in args {
+            paths.extend(self.expand(cmd, arg)?);
+        }
+        Ok(paths)
+    }
+
     /// Expands a path for a command that takes exactly one, such as `cd`.
     pub(super) fn expand_one(&mut self, cmd: &str, pattern: &Word) -> CmdResult<String> {
         only_match(cmd, pattern, self.expand(cmd, pattern)?)
@@ -478,7 +494,7 @@ impl Session {
         err: &mut dyn Write,
     ) -> CmdResult<Flow> {
         match cmd {
-            "ls" | "dir" => self.cmd_ls(args, out)?,
+            "ls" | "dir" => self.cmd_ls(args, out, err)?,
             "cd" => self.cmd_cd(args)?,
             "pwd" => {
                 writeln!(out, "{}", self.cwd_path()).map_err(|e| io_fail("pwd", e))?;
@@ -487,13 +503,13 @@ impl Session {
             "stat" => self.cmd_stat(args, out)?,
             "get" => self.cmd_get(args, out, err)?,
             "put" => self.cmd_put(args, err)?,
-            "cat" => self.cmd_cat(args, out)?,
+            "cat" => self.cmd_cat(args, out, err)?,
             "sum" => self.cmd_sum(args, out, err)?,
             "du" => self.cmd_du(args, out)?,
             "mkdir" => self.cmd_mkdir(args)?,
             "rm" => self.cmd_rm(args, err)?,
             "rmdir" => self.cmd_rmdir(args)?,
-            "mv" => self.cmd_mv(args)?,
+            "mv" => self.cmd_mv(args, err)?,
             "ln" => self.cmd_ln(args)?,
             "chmod" => self.cmd_chmod(args)?,
             "chown" => self.cmd_chown(args)?,

@@ -194,6 +194,41 @@ fn fail_summary(cmd: &str, failures: &[String], err: &mut dyn Write) -> CmdResul
     ))
 }
 
+/// The paths a command could not handle. With several paths, a failure on one
+/// is reported and the others still get their turn, as POSIX asks of `cat`, `ls`
+/// and `mv` and as `sum` does; the command then fails at the end.
+pub(super) struct Failures {
+    cmd: &'static str,
+    several: bool,
+    list: Vec<String>,
+}
+
+impl Failures {
+    pub(super) fn new(cmd: &'static str, paths: usize) -> Self {
+        Failures {
+            cmd,
+            several: paths > 1,
+            list: Vec::new(),
+        }
+    }
+
+    /// Reports `f` and lets the command go on. Hands `f` back when it was the
+    /// only path, or when the cause is not the path (Ctrl-C, stdout gone).
+    pub(super) fn add(&mut self, f: CmdFailure, err: &mut dyn Write) -> CmdResult<()> {
+        if !self.several || !f.is_about_a_path() {
+            return Err(f);
+        }
+        writeln!(err, "{f}").map_err(|e| io_fail(self.cmd, e))?;
+        self.list.push(failure_text(self.cmd, &f));
+        Ok(())
+    }
+
+    /// Fails the command if any path failed.
+    pub(super) fn finish(self, err: &mut dyn Write) -> CmdResult<()> {
+        fail_summary(self.cmd, &self.list, err)
+    }
+}
+
 /// Reads `file` from offset 0 up to `len` bytes into `hasher`.
 fn hash_local(
     file: &mut File,
@@ -389,31 +424,6 @@ struct GetPlan {
     opts: GetOpts,
 }
 
-/// Rewrites the long options get accepts into their letters.
-fn long_options(args: &[Word]) -> Vec<Word> {
-    let mut done = false;
-    args.iter()
-        .map(|a| {
-            if done {
-                return a.clone();
-            }
-            match a.as_str() {
-                "--" => {
-                    done = true;
-                    a.clone()
-                }
-                "--keep-going" => "-k".into(),
-                "--verify" => "-V".into(),
-                "--no-clobber" => "-n".into(),
-                "--continue" => "-c".into(),
-                "--recursive" => "-r".into(),
-                "--preserve" => "-p".into(),
-                _ => a.clone(),
-            }
-        })
-        .collect()
-}
-
 impl Session {
     pub(super) fn cmd_get(
         &mut self,
@@ -422,8 +432,7 @@ impl Session {
         err: &mut dyn Write,
     ) -> CmdResult<()> {
         const CMD: &str = "get";
-        let args = long_options(args);
-        let flags = parse_args(&args, "rcnkpV").map_err(|m| usage(CMD, m))?;
+        let flags = parse_args(CMD, args).map_err(|m| usage(CMD, m))?;
         let opts = GetOpts {
             resume: flags.has('c'),
             no_clobber: flags.has('n'),
@@ -606,8 +615,7 @@ impl Session {
 
     pub(super) fn cmd_put(&mut self, args: &[Word], err: &mut dyn Write) -> CmdResult<()> {
         const CMD: &str = "put";
-        let args = long_options(args);
-        let flags = parse_args(&args, "rcnkV").map_err(|m| usage(CMD, m))?;
+        let flags = parse_args(CMD, args).map_err(|m| usage(CMD, m))?;
         let opts = PutOpts {
             recursive: flags.has('r'),
             resume: flags.has('c'),
@@ -853,24 +861,22 @@ impl Session {
         fh: &FileHandle,
         out: &mut dyn Write,
     ) -> CmdResult<u64> {
-        let mut closed = false;
+        let mut write_error = None;
         let result = self.download(fh, 0, None, &mut |chunk: &[u8]| -> Result<()> {
             out.write_all(chunk).map_err(|e| {
-                closed |= e.kind() == ErrorKind::BrokenPipe;
-                local_err(e)
+                let stop = Error::Invalid(io_text(&e));
+                write_error = Some(e);
+                stop
             })
         });
-        let flushed = if result.is_ok() { out.flush() } else { Ok(()) };
-        if closed
-            || flushed
-                .as_ref()
-                .is_err_and(|e| e.kind() == ErrorKind::BrokenPipe)
-        {
-            return Err(CmdFailure::pipe_closed(cmd));
+        if result.is_ok() {
+            write_error = out.flush().err();
         }
-        let n = result.ctx(cmd, path)?;
-        flushed.map_err(|e| io_fail(cmd, e))?;
-        Ok(n)
+        match write_error {
+            Some(e) if e.kind() == ErrorKind::BrokenPipe => Err(CmdFailure::pipe_closed(cmd)),
+            Some(e) => Err(io_fail(cmd, e)),
+            None => result.ctx(cmd, path),
+        }
     }
 
     /// Downloads one file to `path` through `path.nfsc-part` (see the module
@@ -1872,12 +1878,6 @@ mod tests {
             part_path(Path::new("/d/x.img")).unwrap(),
             Path::new("/d/x.img.nfsc-part")
         );
-    }
-
-    #[test]
-    fn long_options_map_to_letters() {
-        let args = ["--keep-going", "x", "--", "--no-clobber"].map(Word::from);
-        assert_eq!(long_options(&args), ["-k", "x", "--", "--no-clobber"]);
     }
 
     #[test]

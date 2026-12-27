@@ -15,19 +15,22 @@
 /// `nfsclient shell --help` and printed by the in-shell `help`.
 macro_rules! shell_summary {
     () => {
-        "  ls [-l] [path]               list (alias dir)
+        "  ls [-l] [path..]             list (alias dir)
   cd [path] | pwd | lcd [path] remote cwd (/ is the export root) | local cwd
-  stat path.. | cat path       attributes | file to stdout
+  stat path.. | cat path..     attributes | files to stdout
   get [-rcknpV] remote.. [loc] download (-r tree, -c resume, -k keep going,
                                -n no clobber, -p keep mode, -V verify;
                                local - is stdout)
   put [-rcknV] local.. [rmt]   upload (flags as get, no -p)
   sum [-a alg] path..          sha256 (or sha512) checksums, like sha256sum
-  mkdir rm rmdir mv ln [-s]    change the tree (rm -r: a whole tree)
+  mkdir path.. | rmdir path..  make directories | remove empty ones
+  rm [-r] path..               remove files (-r: whole trees)
+  mv src.. dst | ln [-s] target name
   chmod mode path.. | chown uid[:gid] path.. | df [path] | du [-sh] [path..]
   help [cmd] | exit
   Unquoted * and ? match names in the last part of a path; quotes or \\ keep
-  them literal. mkdir, mv and ln take names as typed."
+  them literal. mkdir, ln and destinations take names as typed.
+  Options have long forms too, such as --recursive (see help <cmd>)."
     };
 }
 

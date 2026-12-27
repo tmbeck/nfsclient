@@ -16,6 +16,7 @@ use rustyline::hint::Hinter;
 use rustyline::validate::Validator;
 use rustyline::{Context, Helper};
 
+use super::line::options;
 use super::remote::{RemoteCtx, resolve_path};
 use super::session::{COMMANDS, last_node, normalize_local};
 
@@ -130,30 +131,17 @@ enum Kind {
 fn arg_kind(cmd: &str, index: usize) -> Option<Kind> {
     use Kind::{Local, Remote};
     Some(match (cmd, index) {
-        ("ls" | "dir" | "cat", 0) => Remote { dirs_only: false },
-        ("stat" | "rm" | "rmdir" | "sum" | "du", _) => Remote { dirs_only: false },
+        ("ls" | "dir" | "cat" | "stat" | "rm" | "rmdir" | "mv" | "sum" | "du", _) => {
+            Remote { dirs_only: false }
+        }
         ("cd" | "df", 0) => Remote { dirs_only: true },
-        ("mv" | "ln", 0 | 1) => Remote { dirs_only: false },
+        ("ln", 0 | 1) => Remote { dirs_only: false },
         ("chmod" | "chown", i) if i >= 1 => Remote { dirs_only: false },
         ("get", 0) | ("put", 1) => Remote { dirs_only: false },
         ("get", 1) | ("put", 0) => Local { dirs_only: false },
         ("lcd", 0) => Local { dirs_only: true },
         _ => return None,
     })
-}
-
-/// Options a command accepts, offered when the word starts with '-'.
-fn flags_for(cmd: &str) -> &'static [&'static str] {
-    match cmd {
-        "ls" | "dir" => &["-l"],
-        "get" => &["-V", "-c", "-k", "-n", "-p", "-r"],
-        "put" => &["-V", "-c", "-k", "-n", "-r"],
-        "rm" => &["-r"],
-        "du" => &["-h", "-s"],
-        "sum" => &["-a"],
-        "ln" => &["-s"],
-        _ => &[],
-    }
 }
 
 /// Whether a directory entry name is offered for `prefix`. Dotfiles appear only
@@ -287,11 +275,12 @@ impl ShellHelper {
             return Some(make_pairs(word, "", items));
         };
         if word.value.starts_with('-') {
-            let items = flags_for(cmd)
+            let items = options(cmd)
                 .iter()
+                .flat_map(|(letter, long)| [format!("-{letter}"), format!("--{long}")])
                 .filter(|f| f.starts_with(word.value.as_str()))
-                .map(|f| Item {
-                    name: (*f).to_string(),
+                .map(|name| Item {
+                    name,
                     is_dir: false,
                 })
                 .collect();

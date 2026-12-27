@@ -1,6 +1,7 @@
 //! Command bodies for everything except get/put/sum (see `transfer`).
 //! Each takes the arguments after the command name.
 
+use std::collections::HashSet;
 use std::io::Write;
 
 use nfsclient::Error;
@@ -13,7 +14,7 @@ use super::session::{
     CmdFailure, CmdResult, Ctx, Node, Session, io_fail, io_text, is_plain_name, last_node,
     only_match, usage,
 };
-use super::transfer::{MAX_TREE_DEPTH, Walk};
+use super::transfer::{Failures, MAX_TREE_DEPTH, Walk};
 use crate::text::{display_name, display_str};
 
 /// One entry of a listing. `attr` is only filled for `ls -l`.
@@ -31,6 +32,14 @@ impl Row {
         }
     }
 }
+
+/// What `ls` does with one of its paths.
+enum Listed {
+    Entry(Row),
+    Dir(Vec<Node>),
+}
+
+const MV_USAGE: &str = "usage: mv src... dst";
 
 /// Parses an octal permission argument such as `755`.
 pub fn parse_mode(s: &str) -> Option<u32> {
@@ -69,7 +78,7 @@ const SUMMARY: &str = shell_summary!();
 const DETAILS: &[(&[&str], &str)] = &[
     (
         &["ls", "dir"],
-        "ls [-l] [path]\n  List a directory or show a file. -l: long format with mode, owner, size,\n  mtime and link targets.",
+        "ls [-l] [path...]\n  List directories and show files: files first, then each directory, with its\n  name above it if there are several paths.\n  -l  long format with mode, owner, size, mtime and link targets (--long)",
     ),
     (
         &["cd"],
@@ -86,15 +95,15 @@ const DETAILS: &[(&[&str], &str)] = &[
     ),
     (
         &["cat"],
-        "cat path\n  Write a remote file to stdout (every match, if path has wildcards).",
+        "cat path...\n  Write remote files to stdout, one after the other.",
     ),
     (
         &["get"],
-        "get [-rcknpV] remote... [local]\n  Download. local defaults to the local directory; - writes to stdout.\n  With several remotes (or a glob), local must be an existing directory;\n  a local ending in / must be a directory too.\n  Data goes to NAME.nfsc-part and is renamed to NAME when complete, so a\n  failed download never replaces an existing file.\n  -r  download a directory tree (symlinks and special files are skipped)\n  -c  resume NAME.nfsc-part (or a partial NAME) from its current size;\n      on failure the partial file is kept for the next get -c. The last\n      1 MiB before the resume point is compared with the server first (further\n      back while both are all zeros); if it differs, get refuses (the remote\n      file changed: drop -c). A partial NAME older than the remote file is\n      an earlier version and is not resumed. For certainty, add -V\n  -V  verify (--verify): hash the data as it is written (and the kept\n      part when resuming), then read the remote file again and compare\n      SHA-256 digests before renaming into place; a mismatch removes the\n      part file and fails. Costs a second full read of the remote file\n  -k  with -r or several files: report errors, continue, list them at the\n      end, and fail the command (--keep-going)\n  -n  skip files that already exist locally\n  -p  keep the server's mode bits as they are (--preserve); by default the\n      local umask is applied, as cp does (0666 on the server, umask 022: 0644)\n  Keeps the remote mtime; the mode never keeps setuid/setgid/sticky. Both\n  also apply to directories under -r. Without -c a failed or interrupted\n  download is removed.",
+        "get [-rcknpV] remote... [local]\n  Download. local defaults to the local directory; - writes to stdout.\n  With several remotes (or a glob), local must be an existing directory;\n  a local ending in / must be a directory too.\n  Data goes to NAME.nfsc-part and is renamed to NAME when complete, so a\n  failed download never replaces an existing file.\n  -r  download a directory tree (--recursive; symlinks and special\n      files are skipped)\n  -c  resume NAME.nfsc-part (or a partial NAME) from its current size\n      (--continue); on failure the partial file is kept for the next get -c.\n      The last 1 MiB before the resume point is compared with the server first\n      (further back while both are all zeros); if it differs, get refuses (the\n      remote file changed: drop -c). A partial NAME older than the remote file is\n      an earlier version and is not resumed. For certainty, add -V\n  -V  verify (--verify): hash the data as it is written (and the kept\n      part when resuming), then read the remote file again and compare\n      SHA-256 digests before renaming into place; a mismatch removes the\n      part file and fails. Costs a second full read of the remote file\n  -k  with -r or several files: report errors, continue, list them at the\n      end, and fail the command (--keep-going)\n  -n  skip files that already exist locally (--no-clobber)\n  -p  keep the server's mode bits as they are (--preserve); by default the\n      local umask is applied, as cp does (0666 on the server, umask 022: 0644)\n  Keeps the remote mtime; the mode never keeps setuid/setgid/sticky. Both\n  also apply to directories under -r. Without -c a failed or interrupted\n  download is removed.",
     ),
     (
         &["put"],
-        "put [-rcknV] local... [remote]\n  Upload. remote defaults to the local file name in the remote directory.\n  * and ? in the last component of a local path match local files; with\n  several files, remote must be an existing directory.\n  Data goes to NAME.nfsc-part on the server and is renamed over NAME when\n  complete, so a failed upload never truncates or replaces a remote file\n  (a replaced NAME is a new file: hard links to the old one keep it).\n  -r  upload a directory tree\n  -c  resume the remote NAME.nfsc-part (or a partial NAME) from its current\n      size; on failure the part is kept for the next put -c. The part already\n      on the server is read back and compared with the local file first (a\n      failed upload can leave a gap); if it differs, put refuses (drop -c)\n  -V  verify (--verify): hash the data as it is sent, then read the remote\n      file back and compare SHA-256 digests before renaming into place; a\n      mismatch removes the remote part and fails\n  -k  report errors, continue, list them at the end, and fail (--keep-going)\n  -n  skip names that already exist on the server (--no-clobber)\n  The remote file gets the local mode bits as they are (no umask, like scp);\n  its mtime is the upload time. Without -c a failed or interrupted upload\n  removes the remote part.",
+        "put [-rcknV] local... [remote]\n  Upload. remote defaults to the local file name in the remote directory.\n  * and ? in the last component of a local path match local files; with\n  several files, remote must be an existing directory.\n  Data goes to NAME.nfsc-part on the server and is renamed over NAME when\n  complete, so a failed upload never truncates or replaces a remote file\n  (a replaced NAME is a new file: hard links to the old one keep it).\n  -r  upload a directory tree (--recursive)\n  -c  resume the remote NAME.nfsc-part (or a partial NAME) from its current\n      size (--continue); on failure the part is kept for the next put -c. The\n      part already on the server is read back and compared with the local file\n      first (a failed upload can leave a gap); if it differs, put refuses\n      (drop -c)\n  -V  verify (--verify): hash the data as it is sent, then read the remote\n      file back and compare SHA-256 digests before renaming into place; a\n      mismatch removes the remote part and fails\n  -k  report errors, continue, list them at the end, and fail (--keep-going)\n  -n  skip names that already exist on the server (--no-clobber)\n  The remote file gets the local mode bits as they are (no umask, like scp);\n  its mtime is the upload time. Without -c a failed or interrupted upload\n  removes the remote part.",
     ),
     (
         &["mkdir"],
@@ -102,24 +111,24 @@ const DETAILS: &[(&[&str], &str)] = &[
     ),
     (
         &["rm"],
-        "rm [-r] path...\n  Remove files and symbolic links. -r also removes directories with\n  everything in them (symbolic links are removed, not followed; directory\n  loops are not entered; at most 256 levels). The current directory and\n  those above it are refused.",
+        "rm [-r] path...\n  Remove files and symbolic links. -r (--recursive) also removes directories\n  with everything in them (symbolic links are removed, not followed; directory\n  loops are not entered; at most 256 levels). The current directory and\n  those above it are refused.",
     ),
     (&["rmdir"], "rmdir path...\n  Remove empty directories."),
     (
         &["sum"],
-        "sum [-a sha256|sha512] path...\n  Read remote files and print their checksums as sha256sum does\n  (HEX  path), so the output works with sha256sum -c. Default sha256.",
+        "sum [-a sha256|sha512] path...\n  Read remote files and print their checksums as sha256sum does\n  (HEX  path), so the output works with sha256sum -c. Default sha256.\n  -a is also --algorithm.",
     ),
     (
         &["du"],
-        "du [-s] [-h] [path...]\n  Apparent size (sum of file sizes) of each directory in a remote tree,\n  in bytes. -s: one total per path; -h: human units (K, M, G).\n  Skips loops and the same names as get -r.",
+        "du [-s] [-h] [path...]\n  Apparent size (sum of file sizes) of each directory in a remote tree,\n  in bytes. -s: one total per path (--summarize);\n  -h: human units K, M, G (--human-readable).\n  Skips loops and the same names as get -r.",
     ),
     (
         &["mv"],
-        "mv src dst\n  Rename or move; into dst if dst is a directory.\n  * and ? are literal here.",
+        "mv src... dst\n  Rename or move; into dst if dst is a directory. With several sources (or a\n  glob), dst must be an existing directory, and two sources of the same name\n  do not replace each other. An existing file in dst is replaced.\n  * and ? are literal in dst.",
     ),
     (
         &["ln"],
-        "ln [-s] target name\n  Hard link, or symbolic link with -s (target is stored as given).\n  * and ? are literal here.",
+        "ln [-s] target name\n  Hard link, or symbolic link with -s or --symbolic (target is stored as\n  given).\n  * and ? are literal here.",
     ),
     (
         &["chmod"],
@@ -163,56 +172,80 @@ pub fn write_help(args: &[Word], out: &mut dyn Write) -> std::result::Result<(),
 }
 
 impl Session {
-    pub(super) fn cmd_ls(&mut self, args: &[Word], out: &mut dyn Write) -> CmdResult<()> {
+    /// `ls [-l] [path...]`: as in POSIX, everything that is not a directory
+    /// comes first as one listing, then each directory. With several paths,
+    /// directories get a `path:` heading.
+    pub(super) fn cmd_ls(
+        &mut self,
+        args: &[Word],
+        out: &mut dyn Write,
+        err: &mut dyn Write,
+    ) -> CmdResult<()> {
         const CMD: &str = "ls";
-        let flags = parse_args(args, "l").map_err(|m| usage(CMD, m))?;
-        if flags.positional.len() > 1 {
-            return Err(usage(CMD, "usage: ls [-l] [path]"));
-        }
+        let flags = parse_args(CMD, args).map_err(|m| usage(CMD, m))?;
         let long = flags.has('l');
-        let here = Word::from(".");
-        let paths = self.expand(CMD, flags.positional.first().unwrap_or(&here))?;
-        let many = paths.len() > 1;
-        for (i, path) in paths.iter().enumerate() {
-            let stack = self.resolve(path, false).ctx(CMD, path)?;
-            let node = last_node(&stack).clone();
-            // A directory, or a symlink that leads to one, is listed; anything else is one entry.
-            let dir = match node.attr.ftype {
-                FileType::Directory => Some(stack),
-                FileType::Symlink => match self.resolve(path, true) {
-                    Ok(s) if last_node(&s).attr.ftype == FileType::Directory => Some(s),
-                    _ => None,
-                },
-                _ => None,
-            };
-            let rows = match dir {
-                Some(dir) => {
-                    if many {
-                        if i > 0 {
-                            writeln!(out).map_err(|e| io_fail(CMD, e))?;
-                        }
-                        writeln!(out, "{path}:").map_err(|e| io_fail(CMD, e))?;
-                    }
-                    self.list_dir(path, &dir, long)?
-                }
-                None => {
-                    let link = if node.attr.ftype == FileType::Symlink {
-                        Some(self.read_link(&node.fh, path)?)
-                    } else {
-                        None
-                    };
-                    vec![Row {
-                        name: display_name(path.as_bytes()),
-                        attr: long.then(|| node.attr.clone()),
-                        link,
-                    }]
-                }
-            };
-            let text = self.render(&rows, long);
+        let mut paths = self.expand_all(CMD, &flags.positional)?;
+        if paths.is_empty() {
+            paths.push(".".to_string());
+        }
+        paths.sort();
+        let mut failures = Failures::new(CMD, paths.len());
+        let mut entries = Vec::new();
+        let mut dirs = Vec::new();
+        for path in &paths {
+            interrupt::check(&self.interrupt).ctx(CMD, path)?;
+            match self.ls_path(path, long) {
+                Ok(Listed::Entry(row)) => entries.push(row),
+                Ok(Listed::Dir(stack)) => dirs.push((path, stack)),
+                Err(f) => failures.add(f, err)?,
+            }
+        }
+        let mut blocks_before = !entries.is_empty();
+        if blocks_before {
+            let text = self.render(&entries, long);
             out.write_all(text.as_bytes())
                 .map_err(|e| io_fail(CMD, e))?;
         }
-        Ok(())
+        for (path, stack) in dirs {
+            let rows = match self.list_dir(path, &stack, long) {
+                Ok(rows) => rows,
+                Err(f) => {
+                    failures.add(f, err)?;
+                    continue;
+                }
+            };
+            let mut text = self.render(&rows, long);
+            if paths.len() > 1 {
+                let gap = if blocks_before { "\n" } else { "" };
+                text = format!("{gap}{}:\n{text}", display_name(path.as_bytes()));
+            }
+            blocks_before = true;
+            out.write_all(text.as_bytes())
+                .map_err(|e| io_fail(CMD, e))?;
+        }
+        failures.finish(err)
+    }
+
+    /// Looks up one path for `ls`. A directory, or a symlink that leads to one,
+    /// is to be listed; anything else is one entry.
+    fn ls_path(&mut self, path: &str, long: bool) -> CmdResult<Listed> {
+        let stack = self.resolve(path, false).ctx("ls", path)?;
+        let node = last_node(&stack).clone();
+        let link = match node.attr.ftype {
+            FileType::Directory => return Ok(Listed::Dir(stack)),
+            FileType::Symlink => match self.resolve(path, true) {
+                Ok(s) if last_node(&s).attr.ftype == FileType::Directory => {
+                    return Ok(Listed::Dir(s));
+                }
+                _ => Some(self.read_link(&node.fh, path)?),
+            },
+            _ => None,
+        };
+        Ok(Listed::Entry(Row {
+            name: display_name(path.as_bytes()),
+            attr: long.then_some(node.attr),
+            link,
+        }))
     }
 
     fn read_link(&mut self, fh: &FileHandle, path: &str) -> CmdResult<String> {
@@ -342,19 +375,35 @@ impl Session {
         Ok(())
     }
 
-    pub(super) fn cmd_cat(&mut self, args: &[Word], out: &mut dyn Write) -> CmdResult<()> {
+    pub(super) fn cmd_cat(
+        &mut self,
+        args: &[Word],
+        out: &mut dyn Write,
+        err: &mut dyn Write,
+    ) -> CmdResult<()> {
         const CMD: &str = "cat";
-        let [arg] = args else {
-            return Err(usage(CMD, "usage: cat path"));
-        };
-        for path in &self.expand(CMD, arg)? {
-            let stack = self.resolve(path, true).ctx(CMD, path)?;
-            let node = last_node(&stack).clone();
-            if node.attr.ftype == FileType::Directory {
-                return Err(CmdFailure::from_error(CMD, path, Error::Nfs(Status::IsDir)));
-            }
-            self.stream_to(CMD, path, &node.fh, out)?;
+        let args = parse_args(CMD, args).map_err(|m| usage(CMD, m))?;
+        if args.positional.is_empty() {
+            return Err(usage(CMD, "usage: cat path..."));
         }
+        let paths = self.expand_all(CMD, &args.positional)?;
+        let mut failures = Failures::new(CMD, paths.len());
+        for path in &paths {
+            if let Err(f) = self.cat_one(path, out) {
+                failures.add(f, err)?;
+            }
+        }
+        failures.finish(err)
+    }
+
+    fn cat_one(&mut self, path: &str, out: &mut dyn Write) -> CmdResult<()> {
+        const CMD: &str = "cat";
+        let stack = self.resolve(path, true).ctx(CMD, path)?;
+        let node = last_node(&stack).clone();
+        if node.attr.ftype == FileType::Directory {
+            return Err(CmdFailure::from_error(CMD, path, Error::Nfs(Status::IsDir)));
+        }
+        self.stream_to(CMD, path, &node.fh, out)?;
         Ok(())
     }
 
@@ -376,7 +425,7 @@ impl Session {
 
     pub(super) fn cmd_rm(&mut self, args: &[Word], err: &mut dyn Write) -> CmdResult<()> {
         const CMD: &str = "rm";
-        let flags = parse_args(args, "r").map_err(|m| usage(CMD, m))?;
+        let flags = parse_args(CMD, args).map_err(|m| usage(CMD, m))?;
         if flags.positional.is_empty() {
             return Err(usage(CMD, "usage: rm [-r] path..."));
         }
@@ -478,7 +527,7 @@ impl Session {
     /// remote trees, with the same skip rules as `get -r`.
     pub(super) fn cmd_du(&mut self, args: &[Word], out: &mut dyn Write) -> CmdResult<()> {
         const CMD: &str = "du";
-        let flags = parse_args(args, "sh").map_err(|m| usage(CMD, m))?;
+        let flags = parse_args(CMD, args).map_err(|m| usage(CMD, m))?;
         let (summary, human) = (flags.has('s'), flags.has('h'));
         let show = |n: u64| {
             if human {
@@ -536,21 +585,86 @@ impl Session {
         Ok(())
     }
 
-    pub(super) fn cmd_mv(&mut self, args: &[Word]) -> CmdResult<()> {
+    /// `mv src... dst`: as in POSIX, several sources need an existing directory
+    /// as `dst`. So does a wildcard that matches one name, as in `get` and `put`:
+    /// what it matches must not decide whether `dst` is replaced.
+    pub(super) fn cmd_mv(&mut self, args: &[Word], err: &mut dyn Write) -> CmdResult<()> {
         const CMD: &str = "mv";
-        let [src, dst] = args else {
-            return Err(usage(CMD, "usage: mv src dst"));
+        let args = parse_args(CMD, args).map_err(|m| usage(CMD, m))?;
+        let [srcs @ .., dst] = args.positional.as_slice() else {
+            return Err(usage(CMD, MV_USAGE));
         };
+        if srcs.is_empty() {
+            return Err(usage(CMD, MV_USAGE));
+        }
+        let sources = self.expand_all(CMD, srcs)?;
+        // The directory is resolved once. Were it to disappear halfway, looking
+        // it up again would turn the remaining moves into renames over one name.
+        let dir = if sources.len() > 1 || srcs.iter().any(Word::is_pattern) {
+            let stack = self.resolve(dst, true).ctx(CMD, dst)?;
+            let node = last_node(&stack);
+            if node.attr.ftype != FileType::Directory {
+                return Err(CmdFailure::new(
+                    CMD,
+                    Some(dst),
+                    "several files need a directory as destination",
+                ));
+            }
+            Some(node.fh.clone())
+        } else {
+            None
+        };
+        let mut failures = Failures::new(CMD, sources.len());
+        let mut moved = HashSet::new();
+        for src in &sources {
+            interrupt::check(&self.interrupt).ctx(CMD, src)?;
+            if let Err(f) = self.move_one(src, dst, dir.as_ref(), &mut moved) {
+                failures.add(f, err)?;
+            }
+        }
+        failures.finish(err)
+    }
+
+    /// Moves `src` into `dir`, or to `dst` when no directory was required.
+    /// `moved` holds the names this command has put in `dir`; as with GNU mv, a
+    /// second source of the same name does not replace the first.
+    fn move_one(
+        &mut self,
+        src: &str,
+        dst: &str,
+        dir: Option<&FileHandle>,
+        moved: &mut HashSet<Vec<u8>>,
+    ) -> CmdResult<()> {
+        const CMD: &str = "mv";
         let (from_dir, from_name) = self.resolve_parent(src).ctx(CMD, src)?;
-        let (to_dir, to_name) = self.destination(dst, src).ctx(CMD, dst)?;
+        let (to_dir, to_name) = match dir {
+            Some(dir) => (dir.clone(), from_name.clone()),
+            None => self.destination(dst, src).ctx(CMD, dst)?,
+        };
+        if (&from_dir, &from_name) == (&to_dir, &to_name) {
+            return Err(CmdFailure::new(
+                CMD,
+                Some(src),
+                "source and destination are the same file",
+            ));
+        }
+        if moved.contains(&to_name) {
+            return Err(CmdFailure::new(
+                CMD,
+                Some(src),
+                "not replacing the file of the same name that was just moved",
+            ));
+        }
         self.fs
             .rename(&from_dir, &from_name, &to_dir, &to_name)
-            .ctx(CMD, src)
+            .ctx(CMD, src)?;
+        moved.insert(to_name);
+        Ok(())
     }
 
     pub(super) fn cmd_ln(&mut self, args: &[Word]) -> CmdResult<()> {
         const CMD: &str = "ln";
-        let flags = parse_args(args, "s").map_err(|m| usage(CMD, m))?;
+        let flags = parse_args(CMD, args).map_err(|m| usage(CMD, m))?;
         let [target, dst] = flags.positional.as_slice() else {
             return Err(usage(CMD, "usage: ln [-s] target name"));
         };
