@@ -34,11 +34,12 @@
 //! like `cp`, minus the process umask; `get -p` keeps the server's bits.
 //! `put` sends the local mode bits as they are (like `scp`).
 
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs::{self, File, Metadata};
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -195,8 +196,8 @@ fn fail_summary(cmd: &str, failures: &[String], err: &mut dyn Write) -> CmdResul
 }
 
 /// The paths a command could not handle. With several paths, a failure on one
-/// is reported and the others still get their turn, as POSIX asks of `cat`, `ls`
-/// and `mv` and as `sum` does; the command then fails at the end.
+/// is reported and the others still get their turn, as POSIX asks; the command
+/// then fails at the end. `get` and `put` do this with `-k`.
 pub(super) struct Failures {
     cmd: &'static str,
     several: bool,
@@ -226,6 +227,40 @@ impl Failures {
     /// Fails the command if any path failed.
     pub(super) fn finish(self, err: &mut dyn Write) -> CmdResult<()> {
         fail_summary(self.cmd, &self.list, err)
+    }
+}
+
+/// A file that a `get` or `put` wrote. A local one is known by device and
+/// inode, so two spellings of a name are one file where the file system says so.
+#[derive(Debug, PartialEq, Eq, Hash)]
+enum Target {
+    Local(u64, u64),
+    Remote(FileHandle, Vec<u8>),
+}
+
+/// The files that one `get` or `put` has written, and from which of its
+/// sources. As with GNU cp, a later source does not replace them: of `a/f` and
+/// `b/f`, one would be lost without a word. Within one source, a name that a
+/// server lists twice is only copied twice.
+#[derive(Debug, Default)]
+pub(super) struct Copied {
+    source: usize,
+    by: HashMap<Target, usize>,
+}
+
+impl Copied {
+    /// Fails if an earlier source wrote `target`.
+    fn check(&self, target: &Target) -> Result<()> {
+        match self.by.get(target) {
+            Some(&source) if source != self.source => Err(Error::Invalid(
+                "not replacing the file of the same name that was just copied".into(),
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    fn add(&mut self, target: Target) {
+        self.by.insert(target, self.source);
     }
 }
 
@@ -497,7 +532,9 @@ impl Session {
             recursive,
             opts,
         };
+        self.copied = Copied::default();
         for src in &sources {
+            self.copied.source += 1;
             match self.get_source(&plan, src, out, err, &mut failures) {
                 Ok(()) => {}
                 Err(f) if opts.keep_going && !f.is_interrupted() && !f.is_pipe_closed() => {
@@ -654,7 +691,9 @@ impl Session {
                 "several files need a remote directory as destination",
             ));
         }
+        self.copied = Copied::default();
         for src in &sources {
+            self.copied.source += 1;
             match self.put_source(src, remote, opts, err, &mut failures) {
                 Ok(()) => {}
                 Err(f) if opts.keep_going && !f.is_interrupted() => {
@@ -712,7 +751,9 @@ impl Session {
             ));
         }
         let dst = remote.unwrap_or(base);
-        let (dir, name) = self.destination(dst, local).ctx(CMD, local)?;
+        let (dir, name) = self
+            .destination(dst, local, meta.is_dir())
+            .ctx(CMD, remote.unwrap_or(local))?;
         if meta.is_dir() {
             if !opts.recursive {
                 return Err(CmdFailure::new(CMD, Some(local), "is a directory (use -r)"));
@@ -798,25 +839,11 @@ impl Session {
         if paths.is_empty() {
             return Err(usage(CMD, USAGE));
         }
-        let mut failures = Vec::new();
-        for arg in &paths {
-            let result = self.expand(CMD, arg).and_then(|found| {
-                for path in found {
-                    let hex = self.sum_one(&path, algo)?;
-                    writeln!(out, "{hex}  {}", display_str(&path)).map_err(|e| io_fail(CMD, e))?;
-                }
-                Ok(())
-            });
-            match result {
-                Ok(()) => {}
-                Err(f) if !f.is_interrupted() && !f.is_pipe_closed() => {
-                    writeln!(err, "{f}").map_err(|e| io_fail(CMD, e))?;
-                    failures.push(failure_text(CMD, &f));
-                }
-                Err(f) => return Err(f),
-            }
-        }
-        fail_summary(CMD, &failures, err)
+        let paths = self.expand_all(CMD, &paths)?;
+        self.each_path(CMD, &paths, err, |sh, path, _| {
+            let hex = sh.sum_one(path, algo)?;
+            writeln!(out, "{hex}  {}", display_str(path)).map_err(|e| io_fail(CMD, e))
+        })
     }
 
     fn sum_one(&mut self, path: &str, algo: Algo) -> CmdResult<String> {
@@ -928,6 +955,9 @@ impl Session {
                 display_path(&dest)
             )));
         }
+        if let Some(m) = &dest_meta {
+            self.copied.check(&Target::Local(m.dev(), m.ino()))?;
+        }
         let part = part_path(&dest)?;
         // `get -c` on a partial file from before .nfsc-part existed (or one
         // made by another tool) continues it under its own name.
@@ -1011,6 +1041,9 @@ impl Session {
             if !in_tree {
                 sync_parent(&dest);
             }
+        }
+        if let Ok(m) = fs::symlink_metadata(&dest) {
+            self.copied.add(Target::Local(m.dev(), m.ino()));
         }
         let verified = verified
             .map(|hex| format!(", verified {} {hex}", Algo::Sha256.name()))
@@ -1514,6 +1547,8 @@ impl Session {
                 }
             }
         }
+        let target_file = Target::Remote(dir.clone(), name.to_vec());
+        self.copied.check(&target_file)?;
         let mut part_name = name.to_vec();
         part_name.extend_from_slice(PART_SUFFIX.as_bytes());
         let part_label = display_name(&part_name);
@@ -1628,6 +1663,7 @@ impl Session {
                 "cannot rename {part_label} to {label} on the server: {e}"
             )));
         }
+        self.copied.add(target_file);
         let verified = verified
             .map(|hex| format!(", verified {} {hex}", Algo::Sha256.name()))
             .unwrap_or_default();

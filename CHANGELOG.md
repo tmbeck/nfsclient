@@ -24,16 +24,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     replace each other, and moving a file onto itself is an error.
   - `ls` shows files first, in one listing, and then each directory. `ls *.txt`
     now prints columns instead of one name per line.
-  - All three go on after a path that fails, as `sum` does, and fail at the end.
   - `mv` and `cat` now read options: a name that starts with `-` needs `--`
     before it.
 - Shell: every option has a long form, in every command that has options:
   `ls --long`, `rm --recursive`, `ln --symbolic`,
   `du --summarize --human-readable`. Tab completes them. An unknown one is
   reported by name.
+- Shell: a command with several paths goes on after one that fails, and fails at
+  the end, as POSIX asks. This is new for `rm`, `rmdir`, `mkdir`, `stat`,
+  `chmod`, `chown` and `du`, and for the matches of one wildcard in `sum`. `get`
+  and `put` still need `-k`. A wildcard without a match stops the command
+  before it does anything; before, `rm a z*` removed `a` first.
+- Shell: every command that takes paths reads `--` as the end of the options and
+  rejects options it does not know. Before, `mkdir -- x` made a directory
+  called `--`.
 
 ### Fixed
 
+- Shell: `get a/f b/f dir` and `put a/f b/f dir` no longer replace the first
+  file with the second. The second is an error, also inside trees with `-r`.
+- Shell: `mv`, `put` and `ln` fail if the destination ends in `/` and is not a
+  directory. Before, `mv f missing/` renamed `f` to `missing`. A directory can
+  still be moved to a new name written that way.
+- README: the rows for `get` and `put` list all their options.
 - README: the command table lists `sum`, `du` and `rm -r`.
 - Shell: quoting or escaping `*` and `?` now keeps them from being wildcards, as
   in sh. Before, `rm 'a*b'` removed every file that matched `a*b`, not only the

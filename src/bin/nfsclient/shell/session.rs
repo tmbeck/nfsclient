@@ -277,6 +277,8 @@ pub struct Session {
     /// Permission bits cleared from modes that `get` applies locally (the
     /// process umask; `get -p` ignores it). Tests pin it.
     pub umask: u32,
+    /// The files the `get` or `put` in progress has written.
+    pub(super) copied: super::transfer::Copied,
     /// The local path of the entry that stopped a recursive transfer, so the
     /// failure names the file and not only the tree.
     pub(super) tree_failed_at: Option<PathBuf>,
@@ -315,6 +317,7 @@ impl Session {
             tree: None,
             scan_cache: std::collections::HashMap::new(),
             umask: super::transfer::process_umask(),
+            copied: super::transfer::Copied::default(),
             tree_failed_at: None,
         };
         for name in remainder {
@@ -377,12 +380,22 @@ impl Session {
 
     /// Where a copy, move or link named `dst` lands: inside `dst` when it is an
     /// existing directory (keeping the base name of `src`), otherwise `dst` itself.
-    pub(super) fn destination(&mut self, dst: &str, src: &str) -> Result<(FileHandle, Vec<u8>)> {
+    /// As in POSIX, a `dst` ending in `/` has to be a directory; only a source
+    /// that is a directory itself (`src_is_dir`) can take it as its new name.
+    pub(super) fn destination(
+        &mut self,
+        dst: &str,
+        src: &str,
+        src_is_dir: bool,
+    ) -> Result<(FileHandle, Vec<u8>)> {
+        let needs_dir = dst.ends_with('/') && !src_is_dir;
         match self.resolve(dst, true) {
             Ok(stack) if last_node(&stack).attr.ftype == FileType::Directory => Ok((
                 last_node(&stack).fh.clone(),
                 split_last(src).1.as_bytes().to_vec(),
             )),
+            Ok(_) if needs_dir => Err(Error::Nfs(Status::NotDir)),
+            Err(e) if needs_dir => Err(e),
             _ => self.resolve_parent(dst),
         }
     }
@@ -500,19 +513,19 @@ impl Session {
                 writeln!(out, "{}", self.cwd_path()).map_err(|e| io_fail("pwd", e))?;
             }
             "lcd" => self.cmd_lcd(args)?,
-            "stat" => self.cmd_stat(args, out)?,
+            "stat" => self.cmd_stat(args, out, err)?,
             "get" => self.cmd_get(args, out, err)?,
             "put" => self.cmd_put(args, err)?,
             "cat" => self.cmd_cat(args, out, err)?,
             "sum" => self.cmd_sum(args, out, err)?,
-            "du" => self.cmd_du(args, out)?,
-            "mkdir" => self.cmd_mkdir(args)?,
+            "du" => self.cmd_du(args, out, err)?,
+            "mkdir" => self.cmd_mkdir(args, err)?,
             "rm" => self.cmd_rm(args, err)?,
-            "rmdir" => self.cmd_rmdir(args)?,
+            "rmdir" => self.cmd_rmdir(args, err)?,
             "mv" => self.cmd_mv(args, err)?,
             "ln" => self.cmd_ln(args)?,
-            "chmod" => self.cmd_chmod(args)?,
-            "chown" => self.cmd_chown(args)?,
+            "chmod" => self.cmd_chmod(args, err)?,
+            "chown" => self.cmd_chown(args, err)?,
             "df" => self.cmd_df(args, out)?,
             "help" => {
                 super::ops::write_help(args, out).map_err(|m| CmdFailure::new("help", None, m))?

@@ -199,9 +199,13 @@ Wildcards follow the usual shell rules, in the last component of a path:
 Every option also has a long form: `ls --long`, `rm --recursive`,
 `ln --symbolic`, `du --summarize --human-readable`, `sum --algorithm`, and for
 `get` and `put` `--recursive`, `--continue`, `--keep-going`, `--no-clobber`,
-`--verify` and (`get` only) `--preserve`. `--` ends the options.
+`--verify` and (`get` only) `--preserve`. `--` ends the options in every command
+that takes paths.
 
-`ls`, `cat` and `mv` go on after a path that fails, and fail at the end.
+A command with several paths goes on after one that fails, and fails at the end.
+`get` and `put` stop at the first failure unless `-k` is given. `mv`, `get` and
+`put` do not let two sources of the same name replace each other. A destination
+that ends in `/` must be a directory, unless the source is one.
 
 | Command                    | Description                                                            |
 |----------------------------|------------------------------------------------------------------------|
@@ -210,8 +214,8 @@ Every option also has a long form: `ls --long`, `rm --recursive`,
 | `pwd`                      | Print the remote working directory.                                    |
 | `lcd [path]`               | Change the local working directory. No argument goes to `$HOME`.       |
 | `stat path...`             | Show attributes. Symlinks are shown, not followed.                     |
-| `get [-r] [-c] remote [local]` | Download. `-r` includes directories. A local name of `-` writes to stdout. `-c` resumes a partial download. The local mtime is set from the remote one. |
-| `put [-r] [-c] local [remote]` | Upload. `-r` includes directories. `-c` resumes a partial upload.  |
+| `get [-rcknpV] remote... [local]` | Download. `-r` includes directories. A local name of `-` writes to stdout. `-c` resumes a partial download. `-k` reports errors and goes on. `-n` skips files that exist locally. `-p` keeps the server's mode bits, without the local umask. `-V` reads the file again and compares checksums. The local mtime is set from the remote one. |
+| `put [-rcknV] local... [remote]` | Upload. `-r` includes directories. `-c` resumes a partial upload. `-k` reports errors and goes on. `-n` skips names that exist on the server. `-V` reads the file back and compares checksums. |
 | `cat path...`              | Write remote files to stdout, one after the other.                     |
 | `sum [-a alg] path...`     | Print checksums as `sha256sum` does. `-a` takes `sha256` (default) or `sha512`. |
 | `mkdir path...`            | Create directories.                                                    |
