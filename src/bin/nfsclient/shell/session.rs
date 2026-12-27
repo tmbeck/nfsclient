@@ -139,6 +139,18 @@ pub fn last_node(stack: &[Node]) -> &Node {
         .expect("a path stack always holds the export root")
 }
 
+/// The single name that `pattern` expanded to; several are an error.
+pub fn only_match(cmd: &str, pattern: &Word, mut found: Vec<String>) -> CmdResult<String> {
+    match found.pop() {
+        Some(path) if found.is_empty() => Ok(path),
+        _ => Err(CmdFailure::new(
+            cmd,
+            Some(pattern),
+            "matches more than one name",
+        )),
+    }
+}
+
 /// Splits `path` into its directory part (with the separator) and final name.
 /// Trailing slashes are ignored; `"/x"` gives `("/", "x")`, `"x"` gives `("", "x")`.
 pub fn split_last(path: &str) -> (&str, &str) {
@@ -395,6 +407,11 @@ impl Session {
         }
         names.sort();
         Ok(names.into_iter().map(|n| format!("{dir}{n}")).collect())
+    }
+
+    /// Expands a path for a command that takes exactly one, such as `cd`.
+    pub(super) fn expand_one(&mut self, cmd: &str, pattern: &Word) -> CmdResult<String> {
+        only_match(cmd, pattern, self.expand(cmd, pattern)?)
     }
 
     /// A local path from user input: relative paths start at the local working directory.

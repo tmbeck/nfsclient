@@ -10,7 +10,8 @@ use super::format::{self, LongEntry};
 use super::interrupt;
 use super::line::{Word, parse_args};
 use super::session::{
-    CmdFailure, CmdResult, Ctx, Node, Session, io_fail, io_text, is_plain_name, last_node, usage,
+    CmdFailure, CmdResult, Ctx, Node, Session, io_fail, io_text, is_plain_name, last_node,
+    only_match, usage,
 };
 use super::transfer::{MAX_TREE_DEPTH, Walk};
 use crate::text::{display_name, display_str};
@@ -68,7 +69,7 @@ const SUMMARY: &str = shell_summary!();
 const DETAILS: &[(&[&str], &str)] = &[
     (
         &["ls", "dir"],
-        "ls [-l] [path]\n  List a directory or show a file. -l: long format with mode, owner, size,\n  mtime and link targets. * and ? match in the last path component.",
+        "ls [-l] [path]\n  List a directory or show a file. -l: long format with mode, owner, size,\n  mtime and link targets.",
     ),
     (
         &["cd"],
@@ -83,7 +84,10 @@ const DETAILS: &[(&[&str], &str)] = &[
         &["stat"],
         "stat path...\n  Show all attributes. Symbolic links are shown, not followed.",
     ),
-    (&["cat"], "cat path\n  Write a remote file to stdout."),
+    (
+        &["cat"],
+        "cat path\n  Write a remote file to stdout (every match, if path has wildcards).",
+    ),
     (
         &["get"],
         "get [-rcknpV] remote... [local]\n  Download. local defaults to the local directory; - writes to stdout.\n  With several remotes (or a glob), local must be an existing directory;\n  a local ending in / must be a directory too.\n  Data goes to NAME.nfsc-part and is renamed to NAME when complete, so a\n  failed download never replaces an existing file.\n  -r  download a directory tree (symlinks and special files are skipped)\n  -c  resume NAME.nfsc-part (or a partial NAME) from its current size;\n      on failure the partial file is kept for the next get -c. The last\n      1 MiB before the resume point is compared with the server first (further\n      back while both are all zeros); if it differs, get refuses (the remote\n      file changed: drop -c). A partial NAME older than the remote file is\n      an earlier version and is not resumed. For certainty, add -V\n  -V  verify (--verify): hash the data as it is written (and the kept\n      part when resuming), then read the remote file again and compare\n      SHA-256 digests before renaming into place; a mismatch removes the\n      part file and fails. Costs a second full read of the remote file\n  -k  with -r or several files: report errors, continue, list them at the\n      end, and fail the command (--keep-going)\n  -n  skip files that already exist locally\n  -p  keep the server's mode bits as they are (--preserve); by default the\n      local umask is applied, as cp does (0666 on the server, umask 022: 0644)\n  Keeps the remote mtime; the mode never keeps setuid/setgid/sticky. Both\n  also apply to directories under -r. Without -c a failed or interrupted\n  download is removed.",
@@ -94,7 +98,7 @@ const DETAILS: &[(&[&str], &str)] = &[
     ),
     (
         &["mkdir"],
-        "mkdir path...\n  Create directories (mode 755).",
+        "mkdir path...\n  Create directories (mode 755). * and ? are literal here.",
     ),
     (
         &["rm"],
@@ -111,11 +115,11 @@ const DETAILS: &[(&[&str], &str)] = &[
     ),
     (
         &["mv"],
-        "mv src dst\n  Rename or move; into dst if dst is a directory.",
+        "mv src dst\n  Rename or move; into dst if dst is a directory.\n  * and ? are literal here.",
     ),
     (
         &["ln"],
-        "ln [-s] target name\n  Hard link, or symbolic link with -s (target is stored as given).",
+        "ln [-s] target name\n  Hard link, or symbolic link with -s (target is stored as given).\n  * and ? are literal here.",
     ),
     (
         &["chmod"],
@@ -143,8 +147,8 @@ const DETAILS: &[(&[&str], &str)] = &[
 pub fn write_help(args: &[Word], out: &mut dyn Write) -> std::result::Result<(), String> {
     let text = match args {
         [] => format!(
-            "{SUMMARY}\nQuote names with spaces, * or ?; ';' separates commands.\n\
-             Ctrl-C stops a transfer. Details: help <cmd>\n"
+            "{SUMMARY}\nQuote names with spaces; ';' separates commands. Ctrl-C stops a transfer.\n\
+             Details: help <cmd>\n"
         ),
         [cmd] => match DETAILS
             .iter()
@@ -277,7 +281,7 @@ impl Session {
         const CMD: &str = "cd";
         let path = match args {
             [] => "/".to_string(),
-            [p] => p.to_string(),
+            [p] => self.expand_one(CMD, p)?,
             _ => return Err(usage(CMD, "usage: cd [path]")),
         };
         let stack = self.resolve(&path, true).ctx(CMD, &path)?;
@@ -296,7 +300,7 @@ impl Session {
         const CMD: &str = "lcd";
         let target = match args {
             [] => std::env::var("HOME").map_err(|_| usage(CMD, "HOME is not set"))?,
-            [p] => p.to_string(),
+            [p] => only_match(CMD, p, self.expand_local(CMD, p)?)?,
             _ => return Err(usage(CMD, "usage: lcd [path]")),
         };
         let path = self.local_path(&target);
@@ -340,15 +344,18 @@ impl Session {
 
     pub(super) fn cmd_cat(&mut self, args: &[Word], out: &mut dyn Write) -> CmdResult<()> {
         const CMD: &str = "cat";
-        let [path] = args else {
+        let [arg] = args else {
             return Err(usage(CMD, "usage: cat path"));
         };
-        let stack = self.resolve(path, true).ctx(CMD, path)?;
-        let node = last_node(&stack).clone();
-        if node.attr.ftype == FileType::Directory {
-            return Err(CmdFailure::from_error(CMD, path, Error::Nfs(Status::IsDir)));
+        for path in &self.expand(CMD, arg)? {
+            let stack = self.resolve(path, true).ctx(CMD, path)?;
+            let node = last_node(&stack).clone();
+            if node.attr.ftype == FileType::Directory {
+                return Err(CmdFailure::from_error(CMD, path, Error::Nfs(Status::IsDir)));
+            }
+            self.stream_to(CMD, path, &node.fh, out)?;
         }
-        self.stream_to(CMD, path, &node.fh, out).map(|_| ())
+        Ok(())
     }
 
     pub(super) fn cmd_mkdir(&mut self, args: &[Word]) -> CmdResult<()> {
@@ -520,9 +527,11 @@ impl Session {
         if args.is_empty() {
             return Err(usage(CMD, "usage: rmdir path..."));
         }
-        for path in args {
-            let (dir, name) = self.resolve_parent(path).ctx(CMD, path)?;
-            self.fs.rmdir(&dir, &name).ctx(CMD, path)?;
+        for arg in args {
+            for path in &self.expand(CMD, arg)? {
+                let (dir, name) = self.resolve_parent(path).ctx(CMD, path)?;
+                self.fs.rmdir(&dir, &name).ctx(CMD, path)?;
+            }
         }
         Ok(())
     }
@@ -567,14 +576,21 @@ impl Session {
         if paths.is_empty() {
             return Err(usage(CMD, "usage: chmod mode path..."));
         }
-        for path in paths {
-            let stack = self.resolve(path, true).ctx(CMD, path)?;
-            let fh = last_node(&stack).fh.clone();
-            let attrs = SetAttr {
-                mode: Some(mode),
-                ..SetAttr::default()
-            };
-            self.fs.setattr(&fh, &attrs).ctx(CMD, path)?;
+        let attrs = SetAttr {
+            mode: Some(mode),
+            ..SetAttr::default()
+        };
+        self.set_attrs(CMD, paths, &attrs)
+    }
+
+    /// Applies `attrs` to every path in `args`, following symbolic links.
+    fn set_attrs(&mut self, cmd: &str, args: &[Word], attrs: &SetAttr) -> CmdResult<()> {
+        for arg in args {
+            for path in &self.expand(cmd, arg)? {
+                let stack = self.resolve(path, true).ctx(cmd, path)?;
+                let fh = last_node(&stack).fh.clone();
+                self.fs.setattr(&fh, attrs).ctx(cmd, path)?;
+            }
         }
         Ok(())
     }
@@ -588,29 +604,24 @@ impl Session {
         if paths.is_empty() {
             return Err(usage(CMD, "usage: chown uid[:gid] path..."));
         }
-        for path in paths {
-            let stack = self.resolve(path, true).ctx(CMD, path)?;
-            let fh = last_node(&stack).fh.clone();
-            let attrs = SetAttr {
-                uid,
-                gid,
-                ..SetAttr::default()
-            };
-            self.fs.setattr(&fh, &attrs).ctx(CMD, path)?;
-        }
-        Ok(())
+        let attrs = SetAttr {
+            uid,
+            gid,
+            ..SetAttr::default()
+        };
+        self.set_attrs(CMD, paths, &attrs)
     }
 
     pub(super) fn cmd_df(&mut self, args: &[Word], out: &mut dyn Write) -> CmdResult<()> {
         const CMD: &str = "df";
         let arg = match args {
-            [] => "",
-            [p] => p.as_str(),
+            [] => String::new(),
+            [p] => self.expand_one(CMD, p)?,
             _ => return Err(usage(CMD, "usage: df [path]")),
         };
-        let stack = self.resolve(arg, true).ctx(CMD, arg)?;
+        let stack = self.resolve(&arg, true).ctx(CMD, &arg)?;
         let fh = last_node(&stack).fh.clone();
-        let st = self.fs.fsstat(&fh).ctx(CMD, arg)?;
+        let st = self.fs.fsstat(&fh).ctx(CMD, &arg)?;
         let used = st.total_bytes.saturating_sub(st.free_bytes);
         let denom = used + st.avail_bytes;
         let pct = if denom == 0 {

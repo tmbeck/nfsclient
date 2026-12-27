@@ -661,7 +661,7 @@ impl Session {
 
     /// Expands unquoted `*` and `?` in the last component of a local path into
     /// the matching names (sorted), as [`Session::expand`] does for remote paths.
-    fn expand_local(&self, cmd: &str, pattern: &Word) -> CmdResult<Vec<String>> {
+    pub(super) fn expand_local(&self, cmd: &str, pattern: &Word) -> CmdResult<Vec<String>> {
         let Some((dir, glob)) = pattern
             .split_pattern()
             .map_err(|m| CmdFailure::new(cmd, Some(pattern), m))?
