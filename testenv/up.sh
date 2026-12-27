@@ -1,5 +1,5 @@
 #!/bin/bash
-# Start the nfsc test servers as rootful podman containers on a private network.
+# Start the nfsclient test servers as rootful podman containers on a private network.
 #   up.sh [knfsd|ganesha|all]     default: all
 # Idempotent: running containers are kept, missing images are built, and the
 # env file is rewritten from the servers that are actually up.

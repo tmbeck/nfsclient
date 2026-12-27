@@ -372,7 +372,7 @@ mod tests {
         assert!(active_display().is_none(), "hidden displays are skipped");
         drop(tree);
         // With nothing drawn, status_line is a plain eprintln.
-        status_line("nfsc: test status line");
+        status_line("nfsclient: test status line");
     }
 
     #[test]

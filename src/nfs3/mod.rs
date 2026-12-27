@@ -96,13 +96,13 @@ fn choose_export(host: IpAddr, path: &[u8], opts: &ConnectOptions) -> (Vec<u8>, 
     (mount::normalize_path(path), Vec::new())
 }
 
-/// The server must accept AUTH_NONE or AUTH_SYS, the only flavors nfsc sends.
+/// The server must accept AUTH_NONE or AUTH_SYS, the only flavors nfsclient sends.
 fn check_flavors(flavors: &[u32], export: &[u8]) -> Result<()> {
     if flavors.contains(&AUTH_SYS) || flavors.contains(&AUTH_NONE) {
         Ok(())
     } else {
         Err(Error::Invalid(format!(
-            "export {} requires security flavor(s) {flavors:?}; nfsc supports AUTH_SYS (1) and AUTH_NONE (0)",
+            "export {} requires security flavor(s) {flavors:?}; nfsclient supports AUTH_SYS (1) and AUTH_NONE (0)",
             String::from_utf8_lossy(export)
         )))
     }

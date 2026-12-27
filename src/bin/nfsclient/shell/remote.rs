@@ -8,10 +8,10 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nfsc::fs::{
+use nfsclient::fs::{
     Attr, CreateMode, DirEntry, FileHandle, FileType, Filesystem, FsStat, NfsVersion, SetAttr,
 };
-use nfsc::{Error, Result};
+use nfsclient::{Error, Result};
 
 use super::session::{Node, components, last_node};
 

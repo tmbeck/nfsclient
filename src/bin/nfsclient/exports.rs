@@ -1,9 +1,9 @@
-//! `nfsc exports host`: MOUNT EXPORT, printed like `showmount -e host`.
+//! `nfsclient exports host`: MOUNT EXPORT, printed like `showmount -e host`.
 
 use std::io::Write;
 
-use nfsc::mount::{self, Export};
-use nfsc::rpc::Auth;
+use nfsclient::mount::{self, Export};
+use nfsclient::rpc::Auth;
 
 use crate::cli::{self, CmdError, Globals};
 use crate::text::{display_name, display_str};

@@ -3,8 +3,8 @@
 
 use std::io::Write;
 
-use nfsc::Error;
-use nfsc::fs::{Attr, DirEntry, FileHandle, FileType, Filesystem, SetAttr, Status};
+use nfsclient::Error;
+use nfsclient::fs::{Attr, DirEntry, FileHandle, FileType, Filesystem, SetAttr, Status};
 
 use super::format::{self, LongEntry};
 use super::interrupt;
@@ -61,7 +61,7 @@ pub fn parse_owner(spec: &str) -> std::result::Result<(Option<u32>, Option<u32>)
     Ok((uid, gid))
 }
 
-/// Command summary shared by `nfsc shell --help` and the in-shell `help`.
+/// Command summary shared by `nfsclient shell --help` and the in-shell `help`.
 const SUMMARY: &str = shell_summary!();
 
 /// Per-command details for `help CMD`.
@@ -416,7 +416,7 @@ impl Session {
         path: &str,
         err: &mut dyn Write,
         ancestors: &mut Vec<(u64, u64)>,
-    ) -> nfsc::Result<()> {
+    ) -> nfsclient::Result<()> {
         if ancestors.len() >= MAX_TREE_DEPTH {
             return Err(Error::Invalid(format!(
                 "{path}: directory tree is too deep (over {MAX_TREE_DEPTH} levels)"
@@ -434,7 +434,7 @@ impl Session {
         path: &str,
         err: &mut dyn Write,
         ancestors: &mut Vec<(u64, u64)>,
-    ) -> nfsc::Result<()> {
+    ) -> nfsclient::Result<()> {
         let note = |e: std::io::Error| Error::Invalid(io_text(&e));
         for entry in self.fs.readdir(fh)? {
             interrupt::check(&self.interrupt)?;
@@ -443,7 +443,7 @@ impl Session {
             }
             let child = format!("{path}/{}", display_name(&entry.name));
             if !is_plain_name(&entry.name) {
-                writeln!(err, "nfsc: rm: skipping unsafe name {child}").map_err(note)?;
+                writeln!(err, "nfsclient: rm: skipping unsafe name {child}").map_err(note)?;
                 continue;
             }
             let (cfh, attr) = match (entry.handle, entry.attr) {
@@ -453,7 +453,8 @@ impl Session {
             if attr.ftype == FileType::Directory {
                 let key = (attr.fsid, attr.fileid);
                 if key.1 != 0 && ancestors.contains(&key) {
-                    writeln!(err, "nfsc: rm: skipping directory loop {child}").map_err(note)?;
+                    writeln!(err, "nfsclient: rm: skipping directory loop {child}")
+                        .map_err(note)?;
                     continue;
                 }
                 self.remove_tree(&cfh, key, &child, err, ancestors)?;

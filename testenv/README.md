@@ -1,4 +1,4 @@
-# nfsc test environment
+# nfsclient test environment
 
 Local NFS servers for the write and NFSv4 tests, run as rootful podman
 containers on a private bridge network (`nfsc-testenv`, 10.89.0.0/24). No
@@ -126,7 +126,7 @@ mountd; NFSv4 only needs the NFS proxy.
 | `soak_read_through_chaos`     | `read_stream` to EOF under faults, v3 and v4.0/4.1/4.2 (versions the server lacks are skipped): exact length and content, retries observed, no give-up, within the time budget |
 | `soak_write_through_chaos`    | `write_stream` under faults (v3, v4.1), then a clean direct read verifies size and content |
 | `soak_server_restart`         | readers for every version, throttled to ~30 s, in parallel; one `sudo -n podman restart nfsc-ganesha` a quarter of the way in; all reads complete and verify. Readers go through fault-free proxies, because podman may give the restarted container a **new IP address**; the proxies are pointed at it, like a stable server name. Afterwards run `just testenv-up` to rewrite the env file. Needs `NFSC_TEST_SOAK_RESTART=1`. knfsd is skipped: its export is tmpfs, so a restart loses the file |
-| `soak_cli_get_through_chaos`  | the `nfsc` binary: `shell -c 'get -cV ...'` through the proxy exits 0, and the local file is exact |
+| `soak_cli_get_through_chaos`  | the `nfsclient` binary: `shell -c 'get -cV ...'` through the proxy exits 0, and the local file is exact |
 | `soak_cli_interrupt_resume`   | a bandwidth-capped `get -cV` gets SIGINT at ~30% (exit 130, `.nfsc-part` kept and correct), then `get -cV` under faults resumes ("resumed at"), verifies and exits 0 |
 
 A transfer passes when it returns exactly the file (length and every byte),

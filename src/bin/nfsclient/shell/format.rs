@@ -3,7 +3,7 @@
 
 use std::fmt::Write;
 
-use nfsc::fs::{Attr, FileType, Time};
+use nfsclient::fs::{Attr, FileType, Time};
 
 use crate::text::{display_name, display_str};
 

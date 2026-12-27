@@ -388,8 +388,13 @@ impl Nfs4Backend {
             max_read: MAX_IO,
             max_write: MAX_IO,
             readdir_max: 32 * 1024,
-            owner_id: format!("nfsc {} {} {:x}", hostname(), std::process::id(), rand64())
-                .into_bytes(),
+            owner_id: format!(
+                "nfsclient {} {} {:x}",
+                hostname(),
+                std::process::id(),
+                rand64()
+            )
+            .into_bytes(),
             verifier: rand64().to_be_bytes(),
             leaked_opens: false,
             disconnected: false,

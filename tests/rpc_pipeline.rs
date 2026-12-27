@@ -8,8 +8,8 @@ use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use nfsc::error::Error;
-use nfsc::rpc::{Auth, PortMode, Proto, RpcClient, RpcOptions};
+use nfsclient::error::Error;
+use nfsclient::rpc::{Auth, PortMode, Proto, RpcClient, RpcOptions};
 
 const PROG: u32 = 0x2000_0042;
 const VERS: u32 = 3;

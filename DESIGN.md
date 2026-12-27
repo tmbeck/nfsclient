@@ -1,4 +1,4 @@
-# nfsc — userspace NFS client
+# nfsclient — userspace NFS client
 
 An smbclient-style tool for browsing and transferring files on NFS exports
 without mounting them. Pure Rust, no kernel involvement.
@@ -38,7 +38,7 @@ src/lib.rs
   nfs3/       v3 codec + Filesystem backend
   nfs4/       v4.x COMPOUND codec, sessions/clientid state, Filesystem backend
   memfs.rs    in-memory Filesystem (tests, examples)
-src/bin/nfsc/
+src/bin/nfsclient/
   main.rs, cli.rs   clap CLI, option plumbing
   target.rs         target parsing (nfs://, host:/path)
   rpcinfo.rs        rpcinfo/exports output
@@ -52,9 +52,9 @@ clap, rustyline.
 ## CLI
 
 ```
-nfsc shell   nfs://host[:port]/export[/path] | host:/export  [-c 'cmd; cmd'] [-v 2|3|4|4.0|4.1|4.2|auto]
-nfsc exports host     # MOUNT EXPORT  (showmount -e)
-nfsc rpcinfo host     # portmap DUMP  (rpcinfo -p)
+nfsclient shell   nfs://host[:port]/export[/path] | host:/export  [-c 'cmd; cmd'] [-v 2|3|4|4.0|4.1|4.2|auto]
+nfsclient exports host     # MOUNT EXPORT  (showmount -e)
+nfsclient rpcinfo host     # portmap DUMP  (rpcinfo -p)
 
 global: --uid --gid --gids --port-mode auto|priv|unpriv --proto tcp|udp --timeout
         --nfs-port --mount-port
@@ -86,8 +86,8 @@ Shell commands (kept deliberately small; see README for flags):
 
 ## Milestones
 
-1. ✅ XDR + RPC (TCP/UDP, AUTH_SYS, reserved ports) + portmap → `nfsc rpcinfo`
-2. ✅ MOUNT → `nfsc exports`; Filesystem facade; shell
+1. ✅ XDR + RPC (TCP/UDP, AUTH_SYS, reserved ports) + portmap → `nfsclient rpcinfo`
+2. ✅ MOUNT → `nfsclient exports`; Filesystem facade; shell
 3. ✅ NFSv3, NFSv2, NFSv4.x backends (read + write), container test env
 4. ✅ 1.0.0: tab completion, pipelined READ/WRITE, Ctrl-C/resume/progress, docs
 5. Later: RPCSEC_GSS, NFSv4 locking/delegation callbacks, READ_PLUS

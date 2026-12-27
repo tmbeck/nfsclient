@@ -1,4 +1,4 @@
-//! Target syntax for `nfsc shell`.
+//! Target syntax for `nfsclient shell`.
 //!
 //! - `nfs://host[:port]/path` (IPv6 literals in brackets: `nfs://[::1]:2049/export/x`)
 //! - `host:/path` (IPv6 literals in brackets: `[::1]:/export`)

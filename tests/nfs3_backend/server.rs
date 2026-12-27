@@ -5,7 +5,7 @@
 //! [`Config::nfs_on_2049`] it also listens on those well-known ports; that
 //! needs a private network namespace (see the test file's `in_netns`).
 //!
-//! The tree is a [`nfsc::memfs::MemFs`]: handles are its 8-byte ids and the
+//! The tree is a [`nfsclient::memfs::MemFs`]: handles are its 8-byte ids and the
 //! export `/export` is its root. On top of it the server adds:
 //!
 //! - pattern files: content is [`pattern_byte`]`(seed, offset)`, computed on
@@ -29,13 +29,13 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use nfsc::error::Error;
-use nfsc::fs::{
+use nfsclient::error::Error;
+use nfsclient::fs::{
     Attr, CreateMode, FileHandle, FileType, Filesystem, SetAttr, SetTime, Status, Time,
 };
-use nfsc::memfs::MemFs;
-use nfsc::rpc::Proto;
-use nfsc::xdr::{Decoder, Encoder};
+use nfsclient::memfs::MemFs;
+use nfsclient::rpc::Proto;
+use nfsclient::xdr::{Decoder, Encoder};
 
 pub const PMAP_PROG: u32 = 100000;
 pub const NFS_PROG: u32 = 100003;
@@ -965,7 +965,7 @@ fn put_wcc(e: &mut Encoder, after: Option<&Attr>) {
     put_post_attr(e, after);
 }
 
-fn get_sattr(d: &mut Decoder) -> nfsc::Result<SetAttr> {
+fn get_sattr(d: &mut Decoder) -> nfsclient::Result<SetAttr> {
     let mut s = SetAttr::default();
     if d.get_bool()? {
         s.mode = Some(d.get_u32()?);
@@ -995,7 +995,7 @@ fn get_sattr(d: &mut Decoder) -> nfsc::Result<SetAttr> {
     Ok(s)
 }
 
-fn fh_of(d: &mut Decoder) -> nfsc::Result<FileHandle> {
+fn fh_of(d: &mut Decoder) -> nfsclient::Result<FileHandle> {
     Ok(FileHandle(d.get_opaque()?.to_vec()))
 }
 
@@ -1332,7 +1332,7 @@ fn put_created(st: &mut State, e: &mut Encoder, dir: &FileHandle, fh: &FileHandl
 }
 
 /// "." and "..", then the entries in name order. Cookie of entry i is i + 1.
-fn listing(st: &mut State, dir: &FileHandle) -> nfsc::Result<Arc<Vec<Listed>>> {
+fn listing(st: &mut State, dir: &FileHandle) -> nfsclient::Result<Arc<Vec<Listed>>> {
     if let Some(l) = st.listings.get(&dir.0) {
         return Ok(Arc::clone(l));
     }

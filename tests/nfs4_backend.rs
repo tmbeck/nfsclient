@@ -17,12 +17,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use nfsc::error::Error;
-use nfsc::fs::{
+use nfsclient::error::Error;
+use nfsclient::fs::{
     ConnectOptions, CreateMode, FileHandle, FileType, Filesystem, NfsVersion, SetAttr, Status,
     VersionPref, connect,
 };
-use nfsc::rpc::{Auth, PortMode, Proto, RetryPolicy, RpcOptions};
+use nfsclient::rpc::{Auth, PortMode, Proto, RetryPolicy, RpcOptions};
 
 use server::*;
 
@@ -95,7 +95,7 @@ fn lookup(fs: &mut dyn Filesystem, path: &str) -> FileHandle {
 
 /// What a read_stream delivered, checked byte for byte against a pattern file.
 struct Checked {
-    result: nfsc::Result<u64>,
+    result: nfsclient::Result<u64>,
     /// Bytes delivered (all matched the pattern unless `bad` is set).
     delivered: u64,
     /// First offset whose byte did not match.
@@ -147,7 +147,7 @@ fn write_from(
     fh: &FileHandle,
     offset: u64,
     data: &[u8],
-) -> nfsc::Result<u64> {
+) -> nfsclient::Result<u64> {
     let mut at = 0usize;
     fs.write_stream(fh, offset, &mut |buf| {
         let n = buf.len().min(data.len() - at).min(50_000);
@@ -167,7 +167,7 @@ fn read_all(fs: &mut dyn Filesystem, fh: &FileHandle) -> Vec<u8> {
     out
 }
 
-fn sorted_names(entries: &[nfsc::fs::DirEntry]) -> Vec<Vec<u8>> {
+fn sorted_names(entries: &[nfsclient::fs::DirEntry]) -> Vec<Vec<u8>> {
     let mut v: Vec<Vec<u8>> = entries.iter().map(|e| e.name.clone()).collect();
     v.sort();
     v

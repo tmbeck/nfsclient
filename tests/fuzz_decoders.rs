@@ -4,13 +4,13 @@
 
 use std::panic::{self, AssertUnwindSafe};
 
-use nfsc::nfs2::proto::Fattr as Fattr2;
-use nfsc::nfs3::proto::{ReaddirOk, Reply};
-use nfsc::nfs3::types::Fattr3;
-use nfsc::nfs4::compound::CompoundRes;
-use nfsc::nfs4::types::AttrSet;
-use nfsc::rpc::message::decode_reply;
-use nfsc::xdr::{Unpack, from_bytes};
+use nfsclient::nfs2::proto::Fattr as Fattr2;
+use nfsclient::nfs3::proto::{ReaddirOk, Reply};
+use nfsclient::nfs3::types::Fattr3;
+use nfsclient::nfs4::compound::CompoundRes;
+use nfsclient::nfs4::types::AttrSet;
+use nfsclient::rpc::message::decode_reply;
+use nfsclient::xdr::{Unpack, from_bytes};
 
 const ITERATIONS: usize = 3000;
 
@@ -179,10 +179,10 @@ fn rng_xid(b: &[u8]) -> u32 {
 struct Big(#[allow(dead_code)] [u8; 1 << 18]);
 
 impl Unpack for Big {
-    fn unpack(d: &mut nfsc::xdr::Decoder<'_>) -> nfsc::error::Result<Self> {
+    fn unpack(d: &mut nfsclient::xdr::Decoder<'_>) -> nfsclient::error::Result<Self> {
         match d.get_u32()? {
             0 => Ok(Big([0; 1 << 18])),
-            w => Err(nfsc::error::Error::Xdr(format!("bad word {w}"))),
+            w => Err(nfsclient::error::Error::Xdr(format!("bad word {w}"))),
         }
     }
 }
@@ -197,7 +197,7 @@ fn hostile_array_count_does_not_preallocate_per_element_memory() {
     let mut buf = vec![0u8; 4 + 4 * n as usize];
     buf[..4].copy_from_slice(&n.to_be_bytes());
     buf[4 + 3 * 4..4 + 4 * 4].copy_from_slice(&1u32.to_be_bytes());
-    let mut d = nfsc::xdr::Decoder::new(&buf);
+    let mut d = nfsclient::xdr::Decoder::new(&buf);
     let r = d.get_array::<Big>();
-    assert!(matches!(r, Err(nfsc::error::Error::Xdr(_))));
+    assert!(matches!(r, Err(nfsclient::error::Error::Xdr(_))));
 }

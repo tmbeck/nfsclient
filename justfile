@@ -1,4 +1,4 @@
-# nfsc development tasks. Run `just` to list them.
+# nfsclient development tasks. Run `just` to list them.
 
 # Env file written by `testenv/up.sh` and read by the live suites.
 testenv := env("NFSC_TESTENV_FILE", justfile_directory() / "testenv/testenv.env")
@@ -11,7 +11,7 @@ default:
 build:
     cargo build
 
-# Optimized build (target/release/nfsc)
+# Optimized build (target/release/nfsclient)
 release:
     cargo build --release
 
@@ -41,13 +41,13 @@ msrv:
 # Everything CI runs (except msrv and cargo-deny)
 ci: lint doc test
 
-# Install nfsc into ~/.cargo/bin
+# Install nfsclient into ~/.cargo/bin
 install:
     cargo install --path . --force
 
-# Let the installed nfsc bind ports <1024 for 'secure' exports (sudo; redo after each install)
+# Let the installed nfsclient bind ports <1024 for 'secure' exports (sudo; redo after each install)
 setcap:
-    sudo setcap cap_net_bind_service=+ep "$(command -v nfsc)"
+    sudo setcap cap_net_bind_service=+ep "$(command -v nfsclient)"
 
 # install, then setcap
 install-cap: install setcap

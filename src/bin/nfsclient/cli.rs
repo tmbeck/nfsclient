@@ -6,9 +6,9 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use nfsc::fs::{NfsVersion, VersionPref};
-use nfsc::portmap;
-use nfsc::rpc::{Auth, PortMode, Proto, RetryEvent, RetryPolicy, RpcOptions};
+use nfsclient::fs::{NfsVersion, VersionPref};
+use nfsclient::portmap;
+use nfsclient::rpc::{Auth, PortMode, Proto, RetryEvent, RetryPolicy, RpcOptions};
 use std::sync::Arc;
 
 use crate::exports;
@@ -20,7 +20,7 @@ const MAX_GIDS: usize = 16;
 
 #[derive(Parser, Debug)]
 #[command(
-    name = "nfsc",
+    name = "nfsclient",
     version,
     about = "Userspace NFS client (v2/v3/v4.x): browse and transfer files without mounting",
     disable_help_subcommand = true,
@@ -36,10 +36,10 @@ Each also reads NFSC_<NAME> from the environment (NFSC_UID, NFSC_TIMEOUT,
 NFSC_PORT_MODE, ...); the command line wins.
 
 Permission denied on 'secure' exports: the server wants a source port <1024.
-  sudo setcap cap_net_bind_service=+ep \"$(command -v nfsc)\"   (once per install)
+  sudo setcap cap_net_bind_service=+ep \"$(command -v nfsclient)\"   (once per install)
 
 Exit status: 0 ok, 1 command failed, 2 usage error, 130 Ctrl-C.
-More: nfsc <command> --help"
+More: nfsclient <command> --help"
 )]
 pub struct Cli {
     #[command(flatten)]
@@ -116,10 +116,10 @@ pub enum Command {
     #[command(after_help = crate::shell::CLI_HELP)]
     Shell(ShellArgs),
     /// List a server's exports (like showmount -e)
-    #[command(after_help = "Global options: nfsc --help")]
+    #[command(after_help = "Global options: nfsclient --help")]
     Exports(HostArgs),
     /// List RPC services registered with portmap (like rpcinfo -p)
-    #[command(after_help = "Global options: nfsc --help")]
+    #[command(after_help = "Global options: nfsclient --help")]
     Rpcinfo(HostArgs),
 }
 
@@ -200,14 +200,14 @@ impl From<NfsVersionArg> for VersionPref {
 /// Failure of a subcommand, mapped to the process exit status in `main`.
 #[derive(Debug)]
 pub enum CmdError {
-    /// Printed as `nfsc: <message>`, exit 1.
+    /// Printed as `nfsclient: <message>`, exit 1.
     Failed(String),
     /// Already reported on stderr; exit with this status and print nothing more.
     Reported(u8),
 }
 
-impl From<nfsc::Error> for CmdError {
-    fn from(e: nfsc::Error) -> Self {
+impl From<nfsclient::Error> for CmdError {
+    fn from(e: nfsclient::Error) -> Self {
         CmdError::Failed(e.to_string())
     }
 }
@@ -297,7 +297,7 @@ impl RetryNotes {
             } => (
                 format!("retry {op}: {error}"),
                 format!(
-                    "nfsc: {op}: {error}; retrying in {:.1}s ({:.0}s of {:.0}s)",
+                    "nfsclient: {op}: {error}; retrying in {:.1}s ({:.0}s of {:.0}s)",
                     delay.as_secs_f64(),
                     elapsed.as_secs_f64(),
                     budget.as_secs_f64()
@@ -310,7 +310,7 @@ impl RetryNotes {
             } => (
                 format!("recovered {op}"),
                 format!(
-                    "nfsc: {op}: recovered after {attempts} attempts ({:.1}s)",
+                    "nfsclient: {op}: recovered after {attempts} attempts ({:.1}s)",
                     elapsed.as_secs_f64()
                 ),
             ),
@@ -429,7 +429,7 @@ mod tests {
             last: None,
             suppressed: 0,
         };
-        let error = nfsc::Error::Timeout;
+        let error = nfsclient::Error::Timeout;
         let retrying = RetryEvent::Retrying {
             op: "READ",
             attempt: 2,
@@ -441,7 +441,7 @@ mod tests {
         let t0 = Instant::now();
         assert_eq!(
             notes.render(&retrying, t0).as_deref(),
-            Some("nfsc: READ: RPC timed out; retrying in 4.0s (1s of 120s)")
+            Some("nfsclient: READ: RPC timed out; retrying in 4.0s (1s of 120s)")
         );
         // The same notice from other in-flight requests is dropped and counted.
         assert!(
@@ -467,7 +467,7 @@ mod tests {
             notes
                 .render(&recovered, t0 + Duration::from_secs(3))
                 .as_deref(),
-            Some("nfsc: READ: recovered after 3 attempts (4.5s)")
+            Some("nfsclient: READ: recovered after 3 attempts (4.5s)")
         );
         let gave_up = RetryEvent::GaveUp {
             op: "READ",
@@ -483,7 +483,7 @@ mod tests {
     }
 
     fn parse(args: &[&str]) -> Result<Cli, clap::Error> {
-        Cli::try_parse_from(std::iter::once("nfsc").chain(args.iter().copied()))
+        Cli::try_parse_from(std::iter::once("nfsclient").chain(args.iter().copied()))
     }
 
     #[test]

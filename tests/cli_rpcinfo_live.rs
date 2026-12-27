@@ -1,4 +1,4 @@
-//! Live check: `nfsc rpcinfo` must print the same table as the system `rpcinfo -p`.
+//! Live check: `nfsclient rpcinfo` must print the same table as the system `rpcinfo -p`.
 //!
 //! Gated on NFSC_TEST_HOST (a portmapper to query; only portmap calls are made).
 //! Skipped when the variable is unset.
@@ -26,13 +26,13 @@ fn nfsc_rpcinfo(extra: &[&str], host: &str) -> String {
     let mut args = vec!["rpcinfo"];
     args.extend_from_slice(extra);
     args.push(host);
-    let out = run(env!("CARGO_BIN_EXE_nfsc"), &args);
+    let out = run(env!("CARGO_BIN_EXE_nfsclient"), &args);
     assert!(
         out.status.success(),
-        "nfsc {args:?} failed: {}",
+        "nfsclient {args:?} failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    String::from_utf8(out.stdout).expect("nfsc output is UTF-8")
+    String::from_utf8(out.stdout).expect("nfsclient output is UTF-8")
 }
 
 fn system_rpcinfo(host: &str) -> Option<String> {

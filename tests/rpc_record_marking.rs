@@ -8,8 +8,8 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use nfsc::error::Error;
-use nfsc::rpc::{Auth, PortMode, Proto, RpcClient, RpcOptions};
+use nfsclient::error::Error;
+use nfsclient::rpc::{Auth, PortMode, Proto, RpcClient, RpcOptions};
 
 const PROG: u32 = 0x2000_0043;
 const VERS: u32 = 1;

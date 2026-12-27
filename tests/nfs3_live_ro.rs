@@ -16,12 +16,12 @@ use std::net::{IpAddr, ToSocketAddrs};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use nfsc::error::Error;
-use nfsc::fs::{
+use nfsclient::error::Error;
+use nfsclient::fs::{
     self, Attr, ConnectOptions, Connected, FileHandle, FileType, Filesystem, NfsVersion, Status,
     VersionPref,
 };
-use nfsc::rpc::{Auth, PortMode, Proto, RpcOptions};
+use nfsclient::rpc::{Auth, PortMode, Proto, RpcOptions};
 
 fn resolve(host: &str) -> IpAddr {
     if let Ok(ip) = host.parse() {
@@ -208,10 +208,10 @@ fn ro_browse_udp() {
         proto: Proto::Udp,
         ..RpcOptions::default()
     };
-    match nfsc::portmap::getport(
+    match nfsclient::portmap::getport(
         ip,
-        nfsc::nfs3::PROGRAM,
-        nfsc::nfs3::VERSION,
+        nfsclient::nfs3::PROGRAM,
+        nfsclient::nfs3::VERSION,
         Proto::Udp,
         &udp,
     ) {

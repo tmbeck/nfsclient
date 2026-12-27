@@ -2,8 +2,8 @@
 
 use std::collections::HashMap;
 
-use nfsc::portmap::Mapping;
-use nfsc::rpc::Proto;
+use nfsclient::portmap::Mapping;
+use nfsclient::rpc::Proto;
 
 const HEADER: &str = "   program vers proto   port  service\n";
 

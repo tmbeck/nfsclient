@@ -6,7 +6,7 @@ use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use nfsc::Error;
+use nfsclient::Error;
 
 /// The flag the Ctrl-C handler sets.
 pub fn global() -> Arc<AtomicBool> {
@@ -23,7 +23,7 @@ pub fn install_handler() -> Result<(), String> {
 }
 
 /// Returns the interrupt error when the flag is set. Transfer sinks call this.
-pub fn check(flag: &AtomicBool) -> nfsc::Result<()> {
+pub fn check(flag: &AtomicBool) -> nfsclient::Result<()> {
     if flag.load(Ordering::SeqCst) {
         Err(interrupted())
     } else {

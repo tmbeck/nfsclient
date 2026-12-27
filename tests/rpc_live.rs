@@ -3,7 +3,7 @@
 use std::net::ToSocketAddrs;
 use std::time::Duration;
 
-use nfsc::rpc::{Auth, PortMode, Proto, RpcClient, RpcOptions};
+use nfsclient::rpc::{Auth, PortMode, Proto, RpcClient, RpcOptions};
 
 #[test]
 fn portmap_null_over_tcp_and_udp() {

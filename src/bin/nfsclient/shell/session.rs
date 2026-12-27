@@ -15,8 +15,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use nfsc::fs::{Attr, FileHandle, FileType, Filesystem, NfsVersion, Status};
-use nfsc::{Error, Result};
+use nfsclient::fs::{Attr, FileHandle, FileType, Filesystem, NfsVersion, Status};
+use nfsclient::{Error, Result};
 
 use super::complete::ShellHelper;
 use super::format;
@@ -45,7 +45,7 @@ pub enum Flow {
     Exit,
 }
 
-/// A failed command, printed as `nfsc: <cmd>: <path>: <error>`.
+/// A failed command, printed as `nfsclient: <cmd>: <path>: <error>`.
 #[derive(Debug)]
 pub struct CmdFailure {
     cmd: String,
@@ -102,8 +102,8 @@ impl fmt::Display for CmdFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let msg = display_str(&self.msg);
         match &self.path {
-            Some(p) => write!(f, "nfsc: {}: {}: {}", self.cmd, display_str(p), msg),
-            None => write!(f, "nfsc: {}: {}", self.cmd, msg),
+            Some(p) => write!(f, "nfsclient: {}: {}: {}", self.cmd, display_str(p), msg),
+            None => write!(f, "nfsclient: {}: {}", self.cmd, msg),
         }
     }
 }
@@ -253,7 +253,8 @@ pub struct Session {
     /// Totals of the recursive transfer in progress, if any.
     pub(super) tree: Option<super::progress::TreeProgress>,
     /// Listings gathered by a recursive get's pre-scan, used once by the download.
-    pub(super) scan_cache: std::collections::HashMap<nfsc::fs::FileHandle, Vec<nfsc::fs::DirEntry>>,
+    pub(super) scan_cache:
+        std::collections::HashMap<nfsclient::fs::FileHandle, Vec<nfsclient::fs::DirEntry>>,
     /// Permission bits cleared from modes that `get` applies locally (the
     /// process umask; `get -p` ignores it). Tests pin it.
     pub umask: u32,

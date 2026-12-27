@@ -3,9 +3,9 @@
 
 use std::net::IpAddr;
 
-use nfsc::fs::{self, ConnectOptions};
+use nfsclient::fs::{self, ConnectOptions};
 
-fn _list_export() -> nfsc::Result<()> {
+fn _list_export() -> nfsclient::Result<()> {
     let host: IpAddr = "192.0.2.10".parse().expect("literal address");
     let mut conn = fs::connect(host, b"/srv/data", &ConnectOptions::default())?;
 
@@ -23,5 +23,5 @@ fn _list_export() -> nfsc::Result<()> {
 #[test]
 fn readme_example_compiles() {
     // The example is type-checked above; calling it would need a live server.
-    let _: fn() -> nfsc::Result<()> = _list_export;
+    let _: fn() -> nfsclient::Result<()> = _list_export;
 }
