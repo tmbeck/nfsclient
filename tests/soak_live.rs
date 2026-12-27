@@ -54,11 +54,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use chaos_proxy::{ChaosProxy, Fault, RandomChaos, Rng, Schedule, Stats, Trigger};
-use nfsc::error::{Error, Result};
-use nfsc::fs::{
+use nfsclient::error::{Error, Result};
+use nfsclient::fs::{
     ConnectOptions, Connected, CreateMode, FileHandle, Filesystem, NfsVersion, SetAttr, VersionPref,
 };
-use nfsc::rpc::{Auth, PortMode, Proto, RetryEvent, RetryPolicy, RpcOptions};
+use nfsclient::rpc::{Auth, PortMode, Proto, RetryEvent, RetryPolicy, RpcOptions};
 
 const MIB: u64 = 1 << 20;
 const MOUNT_PROG: u32 = 100005;
@@ -365,9 +365,9 @@ impl Proxies {
             NfsVersion::V4(_) => (2049, None),
             v => {
                 let n = if v == NfsVersion::V3 { 3 } else { 2 };
-                let nfs = nfsc::portmap::getport(t.ip, NFS_PROG, n, Proto::Tcp, &probe)
+                let nfs = nfsclient::portmap::getport(t.ip, NFS_PROG, n, Proto::Tcp, &probe)
                     .expect("portmap: NFS port");
-                let mnt = nfsc::portmap::getport(t.ip, MOUNT_PROG, n, Proto::Tcp, &probe)
+                let mnt = nfsclient::portmap::getport(t.ip, MOUNT_PROG, n, Proto::Tcp, &probe)
                     .expect("portmap: MOUNT port");
                 let mp = ChaosProxy::start(SocketAddr::new(t.ip, mnt), Schedule::None)
                     .expect("start MOUNT proxy");
@@ -386,7 +386,7 @@ impl Proxies {
             mount_port: self.mount.as_ref().map(|m| m.port()),
             version: VersionPref::Exact(vers),
         };
-        nfsc::fs::connect(IpAddr::V4(Ipv4Addr::LOCALHOST), &t.export, &opts)
+        nfsclient::fs::connect(IpAddr::V4(Ipv4Addr::LOCALHOST), &t.export, &opts)
     }
 }
 
@@ -397,7 +397,7 @@ impl Proxies {
         self.nfs.set_target(SocketAddr::new(ip, nfs_port));
         if let Some(m) = &self.mount {
             let probe = rpc_opts(RetryPolicy::none(), Duration::from_secs(5));
-            let port = nfsc::portmap::getport(ip, MOUNT_PROG, 3, Proto::Tcp, &probe)
+            let port = nfsclient::portmap::getport(ip, MOUNT_PROG, 3, Proto::Tcp, &probe)
                 .unwrap_or(m.target().port());
             m.set_target(SocketAddr::new(ip, port));
         }
@@ -411,7 +411,7 @@ fn connect_direct(t: &Target, vers: NfsVersion, rpc: RpcOptions) -> Result<Conne
         mount_port: None,
         version: VersionPref::Exact(vers),
     };
-    nfsc::fs::connect(t.ip, &t.export, &opts)
+    nfsclient::fs::connect(t.ip, &t.export, &opts)
 }
 
 fn default_rpc() -> RpcOptions {
@@ -1012,7 +1012,7 @@ mod cli {
         }
     }
 
-    /// `nfsc shell 127.0.0.1:EXPORT -v VERS -c CMD` through the proxies, with
+    /// `nfsclient shell 127.0.0.1:EXPORT -v VERS -c CMD` through the proxies, with
     /// stdout and stderr going to files in `dir`.
     fn spawn_nfsc(
         t: &Target,
@@ -1022,7 +1022,7 @@ mod cli {
         dir: &Path,
         tag: &str,
     ) -> Child {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_nfsc"));
+        let mut c = Command::new(env!("CARGO_BIN_EXE_nfsclient"));
         for (k, _) in std::env::vars_os() {
             if k.to_string_lossy().starts_with("NFSC_") {
                 c.env_remove(k);
@@ -1041,7 +1041,7 @@ mod cli {
         if let Some(m) = &px.mount {
             c.env("NFSC_MOUNT_PORT", m.port().to_string());
         }
-        c.spawn().expect("spawn nfsc")
+        c.spawn().expect("spawn nfsclient")
     }
 
     fn wait_limit(child: &mut Child, limit: Duration) -> Option<ExitStatus> {
@@ -1108,7 +1108,7 @@ mod cli {
                 .into_iter()
                 .enumerate()
             {
-                let what = format!("[{}] nfsc get -cV {vers}", t.name);
+                let what = format!("[{}] nfsclient get -cV {vers}", t.name);
                 let local = LocalDir::new();
                 let dest = local.0.join("soak.bin");
                 // -V reads the file twice: spread the faults over both reads.
@@ -1151,7 +1151,7 @@ mod cli {
                     Some(_) => match check_download(&dest, content, size) {
                         Err(e) => fail(e),
                         Ok(()) if stats.disruptive(RPC_TIMEOUT) > 0 && stats.accepted < 2 => {
-                            fail("faults were injected but nfsc never reconnected".into())
+                            fail("faults were injected but nfsclient never reconnected".into())
                         }
                         Ok(()) => Ok(Report {
                             line: format!("{line}\n    faults: {}", stats.fault_summary()),
@@ -1186,7 +1186,7 @@ mod cli {
                 .into_iter()
                 .enumerate()
             {
-                let what = format!("[{}] nfsc get -cV {vers}, SIGINT, get -cV", t.name);
+                let what = format!("[{}] nfsclient get -cV {vers}, SIGINT, get -cV", t.name);
                 results.push(interrupt_resume(
                     &t,
                     &scratch,
@@ -1244,8 +1244,8 @@ mod cli {
         };
         match status {
             Some(s) if s.code() == Some(130) => {}
-            Some(s) => return fail(format!("interrupted nfsc: exit status {s}, want 130")),
-            None => return fail("interrupted nfsc did not exit".into()),
+            Some(s) => return fail(format!("interrupted nfsclient: exit status {s}, want 130")),
+            None => return fail("interrupted nfsclient did not exit".into()),
         }
         drop(px);
         if dest.exists() {

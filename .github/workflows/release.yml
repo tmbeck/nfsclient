@@ -55,9 +55,9 @@ jobs:
 
       - name: Package
         run: |
-          name="nfsc-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          name="nfsclient-${GITHUB_REF_NAME}-${{ matrix.target }}"
           mkdir "$name"
-          cp "target/${{ matrix.target }}/release/nfsc" LICENSE-MIT LICENSE-APACHE README.md CHANGELOG.md "$name/"
+          cp "target/${{ matrix.target }}/release/nfsclient" LICENSE-MIT LICENSE-APACHE README.md CHANGELOG.md "$name/"
           tar czf "$name.tar.gz" "$name"
           sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
 
@@ -65,8 +65,8 @@ jobs:
         with:
           name: ${{ matrix.target }}
           path: |
-            nfsc-*.tar.gz
-            nfsc-*.tar.gz.sha256
+            nfsclient-*.tar.gz
+            nfsclient-*.tar.gz.sha256
 
   release:
     needs: build

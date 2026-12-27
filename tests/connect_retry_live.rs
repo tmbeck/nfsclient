@@ -13,8 +13,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use nfsc::fs::{ConnectOptions, FileHandle, Filesystem, NfsVersion, VersionPref, connect};
-use nfsc::rpc::{Auth, RetryEvent, RetryPolicy, RpcOptions};
+use nfsclient::fs::{ConnectOptions, FileHandle, Filesystem, NfsVersion, VersionPref, connect};
+use nfsclient::rpc::{Auth, RetryEvent, RetryPolicy, RpcOptions};
 
 fn target() -> Option<(IpAddr, Vec<u8>)> {
     std::env::var_os("NFSC_TEST_KILL_CONN")?;

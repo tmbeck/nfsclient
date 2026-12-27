@@ -1,4 +1,4 @@
-//! nfsc: a userspace NFS client library.
+//! nfsclient: a userspace NFS client library.
 //!
 //! Layers, bottom up:
 //! - [`xdr`]: External Data Representation codec (RFC 4506).

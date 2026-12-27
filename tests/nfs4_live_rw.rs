@@ -11,12 +11,12 @@ use std::net::{IpAddr, ToSocketAddrs};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::Duration;
 
-use nfsc::error::{Error, Result};
-use nfsc::fs::{
+use nfsclient::error::{Error, Result};
+use nfsclient::fs::{
     ConnectOptions, Connected, CreateMode, FileHandle, FileType, Filesystem, NfsVersion, SetAttr,
     SetTime, Status, Time, VersionPref,
 };
-use nfsc::rpc::{Auth, RpcOptions};
+use nfsclient::rpc::{Auth, RpcOptions};
 
 struct Target {
     name: &'static str,
@@ -61,7 +61,7 @@ fn connect(t: &Target, minor: u32) -> Connected {
         mount_port: None,
         version: VersionPref::Exact(NfsVersion::V4(minor)),
     };
-    nfsc::nfs4::connect(t.ip, &t.path, Some(minor), &opts).expect("connect")
+    nfsclient::nfs4::connect(t.ip, &t.path, Some(minor), &opts).expect("connect")
 }
 
 fn uid() -> u32 {
@@ -271,7 +271,7 @@ fn rw_all_targets_all_minors() {
                 },
                 ..ConnectOptions::default()
             };
-            match nfsc::nfs4::connect(t.ip, &t.path, Some(minor), &opts) {
+            match nfsclient::nfs4::connect(t.ip, &t.path, Some(minor), &opts) {
                 Err(e) if e.is_version_unsupported() => {
                     eprintln!("{} does not offer NFSv4.{minor}: {e}; skipping", t.name);
                     continue;

@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
-use nfsc::fs::FileType;
+use nfsclient::fs::FileType;
 use rustyline::completion::{Completer, Pair};
 use rustyline::highlight::Highlighter;
 use rustyline::hint::Hinter;

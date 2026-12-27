@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** the program, package and library crate are now called
+  `nfsclient` instead of `nfsc`, as the README has said since 1.3.1. Scripts
+  that run `nfsc` and code that uses `nfsc::` need the new name. Error
+  messages start with `nfsclient:`, release archives are named
+  `nfsclient-*.tar.gz`, and shell history moves to
+  `$XDG_STATE_HOME/nfsclient/history` (the old history file is not read).
+  The `NFSC_*` environment variables and the `.nfsc-part` suffix of partial
+  transfers keep their names, so existing settings and resumable files work.
+
 ## [1.3.2] - 2026-12-07
 
 ### Changed

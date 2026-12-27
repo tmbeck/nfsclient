@@ -12,9 +12,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use nfsc::fs::FileHandle;
-use nfsc::nfs2::proto::*;
-use nfsc::xdr::{Decoder, Encoder, Opaque, Unpack, from_bytes, to_bytes};
+use nfsclient::fs::FileHandle;
+use nfsclient::nfs2::proto::*;
+use nfsclient::xdr::{Decoder, Encoder, Opaque, Unpack, from_bytes, to_bytes};
 
 const PROG: u32 = 100003;
 const VERS: u32 = 2;

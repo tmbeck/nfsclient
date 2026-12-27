@@ -5,10 +5,10 @@
 use std::net::{IpAddr, ToSocketAddrs};
 use std::time::Duration;
 
-use nfsc::error::Error;
-use nfsc::fs::Status;
-use nfsc::mount;
-use nfsc::rpc::{Auth, PortMode, Proto, RpcOptions};
+use nfsclient::error::Error;
+use nfsclient::fs::Status;
+use nfsclient::mount;
+use nfsclient::rpc::{Auth, PortMode, Proto, RpcOptions};
 
 fn resolve(host: &str) -> IpAddr {
     if let Ok(ip) = host.parse() {
@@ -95,7 +95,7 @@ fn mount_v1_mnt_returns_32_byte_handle() {
         }
         Err(e) if e.is_version_unsupported() => eprintln!("MOUNT v1 not registered: {e}"),
         // Servers without NFSv2 (e.g. nfs-ganesha) register MOUNT v1 but refuse MNT.
-        Err(nfsc::Error::Accept(nfsc::error::AcceptError::ProcUnavail)) => {
+        Err(nfsclient::Error::Accept(nfsclient::error::AcceptError::ProcUnavail)) => {
             eprintln!("MOUNT v1 MNT not offered by this server")
         }
         Err(e) => panic!("MNT v1: {e}"),

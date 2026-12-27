@@ -8,12 +8,12 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use nfsc::error::{Error, Result};
-use nfsc::fs::{
+use nfsclient::error::{Error, Result};
+use nfsclient::fs::{
     Attr, CreateMode, FileHandle, FileType, Filesystem, SetAttr, SetTime, Status, Time,
 };
-use nfsc::nfs2::connect_with_root;
-use nfsc::rpc::{Auth, PortMode, Proto, RpcOptions};
+use nfsclient::nfs2::connect_with_root;
+use nfsclient::rpc::{Auth, PortMode, Proto, RpcOptions};
 
 use server::{FakeNfs2, start};
 
@@ -71,7 +71,7 @@ fn read_all(fs: &mut dyn Filesystem, fh: &FileHandle) -> Vec<u8> {
     }
 }
 
-fn names(entries: &[nfsc::fs::DirEntry]) -> Vec<Vec<u8>> {
+fn names(entries: &[nfsclient::fs::DirEntry]) -> Vec<Vec<u8>> {
     let mut v: Vec<Vec<u8>> = entries.iter().map(|e| e.name.clone()).collect();
     v.sort();
     v
@@ -96,7 +96,7 @@ fn full_suite(proto: Proto) {
     let mut fs = mount(&srv, proto);
     let root = fs.root();
 
-    assert_eq!(fs.version(), nfsc::fs::NfsVersion::V2);
+    assert_eq!(fs.version(), nfsclient::fs::NfsVersion::V2);
     assert_eq!(fs.max_read(), 8192);
     assert_eq!(fs.max_write(), 8192);
     assert_eq!(root, srv.root());
@@ -391,7 +391,7 @@ fn timeout_when_server_never_answers() {
     let srv = start();
     let mut opts = rpc_opts(Proto::Udp);
     opts.timeout = Duration::from_millis(1500);
-    opts.retry = nfsc::rpc::RetryPolicy::none();
+    opts.retry = nfsclient::rpc::RetryPolicy::none();
     let mut fs =
         connect_with_root(IpAddr::V4(Ipv4Addr::LOCALHOST), srv.port, srv.root(), &opts).unwrap();
     // Drop more requests than the client will send in its window.

@@ -15,9 +15,9 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use nfsc::error::{AcceptError, Error};
-use nfsc::fs::{ConnectOptions, NfsVersion, VersionPref, connect};
-use nfsc::rpc::{Auth, PortMode, Proto, RetryEvent, RetryPolicy, RpcOptions};
+use nfsclient::error::{AcceptError, Error};
+use nfsclient::fs::{ConnectOptions, NfsVersion, VersionPref, connect};
+use nfsclient::rpc::{Auth, PortMode, Proto, RetryEvent, RetryPolicy, RpcOptions};
 
 use server::{Config, FakeNfs3, MOUNT_PROG, NFS_PROG, start, start_with};
 

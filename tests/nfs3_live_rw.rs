@@ -9,12 +9,12 @@ use std::net::{IpAddr, ToSocketAddrs};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use nfsc::error::Error;
-use nfsc::fs::{
+use nfsclient::error::Error;
+use nfsclient::fs::{
     self, Attr, ConnectOptions, Connected, CreateMode, FileHandle, FileType, Filesystem,
     NfsVersion, SetAttr, SetTime, Status, Time, VersionPref,
 };
-use nfsc::rpc::{Auth, PortMode, Proto, RpcOptions};
+use nfsclient::rpc::{Auth, PortMode, Proto, RpcOptions};
 
 fn resolve(host: &str) -> IpAddr {
     if let Ok(ip) = host.parse() {
@@ -65,7 +65,7 @@ fn random_suffix() -> String {
 }
 
 /// Remove `name` under `parent`, recursively for directories. A missing name is fine.
-fn purge(fs: &mut dyn Filesystem, parent: &FileHandle, name: &[u8]) -> nfsc::Result<()> {
+fn purge(fs: &mut dyn Filesystem, parent: &FileHandle, name: &[u8]) -> nfsclient::Result<()> {
     let (fh, attr) = match fs.lookup(parent, name) {
         Ok(v) => v,
         Err(Error::Nfs(Status::NoEnt)) => return Ok(()),
@@ -519,10 +519,10 @@ fn rw_udp_transfer_when_offered() {
         proto: Proto::Udp,
         ..RpcOptions::default()
     };
-    match nfsc::portmap::getport(
+    match nfsclient::portmap::getport(
         ip,
-        nfsc::nfs3::PROGRAM,
-        nfsc::nfs3::VERSION,
+        nfsclient::nfs3::PROGRAM,
+        nfsclient::nfs3::VERSION,
         Proto::Udp,
         &udp,
     ) {

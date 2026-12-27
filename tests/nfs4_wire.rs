@@ -1,11 +1,11 @@
 //! Offline NFSv4 wire tests: byte-exact COMPOUND encodings, fattr4 decoding,
 //! READDIR replies and status mapping. No network access.
 
-use nfsc::fs::{FileType, NfsVersion, SetAttr, SetTime, Status, Time};
-use nfsc::nfs4::compound::{CompoundArgs, CompoundRes};
-use nfsc::nfs4::ops::{ChannelAttrs, Op, Res, ResOp};
-use nfsc::nfs4::types::{StateId, attr, bitmap, encode_setattr};
-use nfsc::xdr::{Encoder, from_bytes, to_bytes};
+use nfsclient::fs::{FileType, NfsVersion, SetAttr, SetTime, Status, Time};
+use nfsclient::nfs4::compound::{CompoundArgs, CompoundRes};
+use nfsclient::nfs4::ops::{ChannelAttrs, Op, Res, ResOp};
+use nfsclient::nfs4::types::{StateId, attr, bitmap, encode_setattr};
+use nfsclient::xdr::{Encoder, from_bytes, to_bytes};
 
 /// Big-endian u32 words to bytes.
 fn words(ws: &[u32]) -> Vec<u8> {
@@ -249,7 +249,10 @@ fn stateid_roundtrip_and_anon() {
     let b = to_bytes(&s);
     assert_eq!(b.len(), 16);
     assert_eq!(from_bytes::<StateId>(&b).unwrap(), s);
-    assert_eq!(to_bytes(&nfsc::nfs4::types::ANON_STATEID), vec![0u8; 16]);
+    assert_eq!(
+        to_bytes(&nfsclient::nfs4::types::ANON_STATEID),
+        vec![0u8; 16]
+    );
 }
 
 #[test]
@@ -269,7 +272,7 @@ fn write_args_use_file_sync() {
 
 #[test]
 fn unstable_write_args_encode_stable_how_zero() {
-    use nfsc::nfs4::ops::UNSTABLE4;
+    use nfsclient::nfs4::ops::UNSTABLE4;
     let op = Op::Write {
         stateid: StateId::default(),
         offset: 0x20,
@@ -294,8 +297,8 @@ fn unset_setattr_is_empty() {
 /// so the caller can fall back to another protocol version.
 #[test]
 fn connection_refused_is_version_unsupported() {
-    use nfsc::fs::{ConnectOptions, VersionPref};
-    use nfsc::rpc::RpcOptions;
+    use nfsclient::fs::{ConnectOptions, VersionPref};
+    use nfsclient::rpc::RpcOptions;
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()
@@ -307,7 +310,7 @@ fn connection_refused_is_version_unsupported() {
         mount_port: None,
         version: VersionPref::AnyV4,
     };
-    let err = nfsc::nfs4::connect("127.0.0.1".parse().unwrap(), b"/", None, &opts)
+    let err = nfsclient::nfs4::connect("127.0.0.1".parse().unwrap(), b"/", None, &opts)
         .err()
         .unwrap();
     assert!(err.is_version_unsupported(), "got {err}");

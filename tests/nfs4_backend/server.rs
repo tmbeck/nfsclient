@@ -1,7 +1,7 @@
 //! In-process NFSv4.0 / 4.1 / 4.2 server for backend tests.
 //!
 //! One TCP listener on an ephemeral 127.0.0.1 port answers NFS program 100003
-//! version 4 (NULL and COMPOUND). The tree is a [`nfsc::memfs::MemFs`]:
+//! version 4 (NULL and COMPOUND). The tree is a [`nfsclient::memfs::MemFs`]:
 //! handles are its 8-byte ids and PUTROOTFH yields its root (no pseudo-fs).
 //!
 //! On top of the tree the server keeps real-ish protocol state:
@@ -43,12 +43,12 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use nfsc::error::Error;
-use nfsc::fs::{
+use nfsclient::error::Error;
+use nfsclient::fs::{
     Attr, CreateMode, FileHandle, FileType, Filesystem, SetAttr, SetTime, Status, Time,
 };
-use nfsc::memfs::MemFs;
-use nfsc::xdr::{Decoder, Encoder};
+use nfsclient::memfs::MemFs;
+use nfsclient::xdr::{Decoder, Encoder};
 
 pub const NFS_PROG: u32 = 100003;
 
@@ -1478,7 +1478,7 @@ impl ArgOp {
     }
 }
 
-type R<T> = nfsc::Result<T>;
+type R<T> = nfsclient::Result<T>;
 
 fn get_sid(d: &mut Decoder) -> R<Sid> {
     let seqid = d.get_u32()?;
@@ -2777,7 +2777,7 @@ fn exec_op(
 }
 
 /// Entries of a directory in name order (no "." / ".."), cached.
-fn listing(st: &mut State, dir: &FileHandle) -> nfsc::Result<Arc<Vec<Listed>>> {
+fn listing(st: &mut State, dir: &FileHandle) -> nfsclient::Result<Arc<Vec<Listed>>> {
     if let Some(l) = st.listings.get(&dir.0) {
         return Ok(Arc::clone(l));
     }

@@ -43,10 +43,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use nfsc::fs::{
+use nfsclient::fs::{
     Attr, CreateMode, DirEntry, FileHandle, FileType, Filesystem, SetAttr, Status, Time,
 };
-use nfsc::{Error, Result};
+use nfsclient::{Error, Result};
 
 use super::checksum::{Algo, Hasher};
 use super::format;
@@ -166,10 +166,10 @@ fn resumed_note(start: u64, size: u64) -> String {
     }
 }
 
-/// A failure's text without the `nfsc: CMD: ` prefix, for the end summary.
+/// A failure's text without the `nfsclient: CMD: ` prefix, for the end summary.
 fn failure_text(cmd: &str, f: &CmdFailure) -> String {
     let text = f.to_string();
-    let prefix = format!("nfsc: {cmd}: ");
+    let prefix = format!("nfsclient: {cmd}: ");
     text.strip_prefix(&prefix).unwrap_or(&text).to_string()
 }
 
@@ -179,7 +179,7 @@ fn fail_summary(cmd: &str, failures: &[String], err: &mut dyn Write) -> CmdResul
     if failures.is_empty() {
         return Ok(());
     }
-    writeln!(err, "nfsc: {cmd}: failed:").map_err(|e| io_fail(cmd, e))?;
+    writeln!(err, "nfsclient: {cmd}: failed:").map_err(|e| io_fail(cmd, e))?;
     for f in failures {
         writeln!(err, "  {}", display_str(f)).map_err(|e| io_fail(cmd, e))?;
     }
@@ -310,7 +310,7 @@ fn restore_dir(dir: &Path, attr: &Attr, umask: u32, err: &mut dyn Write) {
     let note = |err: &mut dyn Write, e: &std::io::Error| {
         let _ = writeln!(
             err,
-            "nfsc: get: cannot set the mode or time of {}: {}",
+            "nfsclient: get: cannot set the mode or time of {}: {}",
             display_path(dir),
             io_text(e)
         );
@@ -521,7 +521,7 @@ impl Session {
             if plan.several {
                 writeln!(
                     err,
-                    "nfsc: get: skipping directory {} (use -r)",
+                    "nfsclient: get: skipping directory {} (use -r)",
                     display_str(src)
                 )
                 .map_err(|e| io_fail(CMD, e))?;
@@ -739,7 +739,7 @@ impl Session {
     }
 
     /// The failure of a recursive transfer of `src`, naming the entry that
-    /// stopped it: `nfsc: get: tree: /dl/tree/x.bin: gave up on READ ...`.
+    /// stopped it: `nfsclient: get: tree: /dl/tree/x.bin: gave up on READ ...`.
     fn tree_result(&mut self, cmd: &str, src: &str, result: Result<()>) -> CmdResult<()> {
         let at = self.tree_failed_at.take();
         match (result, at) {
@@ -906,7 +906,7 @@ impl Session {
         if opts.no_clobber && existing.is_some() {
             return writeln!(
                 err,
-                "nfsc: get: skipping {}: it exists (-n)",
+                "nfsclient: get: skipping {}: it exists (-n)",
                 display_path(path)
             )
             .map_err(local_err);
@@ -960,7 +960,7 @@ impl Session {
                 // it for a later -c. A partial file the user had under the
                 // final name is left alone.
                 if !in_place && fs::remove_file(target).is_ok() {
-                    let _ = writeln!(err, "nfsc: get: removed {}", display_path(target));
+                    let _ = writeln!(err, "nfsclient: get: removed {}", display_path(target));
                 }
                 return Err(e);
             }
@@ -969,13 +969,13 @@ impl Session {
                 if opts.resume {
                     let _ = writeln!(
                         err,
-                        "nfsc: get: partial file kept as {}; get -c continues it",
+                        "nfsclient: get: partial file kept as {}; get -c continues it",
                         display_path(target)
                     );
                 } else if fs::remove_file(target).is_ok() {
                     let _ = writeln!(
                         err,
-                        "nfsc: get: removed partial file {}",
+                        "nfsclient: get: removed partial file {}",
                         display_path(target)
                     );
                 }
@@ -994,7 +994,7 @@ impl Session {
         {
             let _ = writeln!(
                 err,
-                "nfsc: get: cannot set the time of {}: {}",
+                "nfsclient: get: cannot set the time of {}: {}",
                 display_path(&dest),
                 io_text(&e)
             );
@@ -1395,7 +1395,7 @@ impl Session {
         for entry in entries {
             let label = display_name(&entry.name);
             if !is_plain_name(&entry.name) {
-                writeln!(err, "nfsc: get: skipping unsafe name {label}").map_err(local_err)?;
+                writeln!(err, "nfsclient: get: skipping unsafe name {label}").map_err(local_err)?;
                 continue;
             }
             let child = dir.join(OsStr::from_bytes(&entry.name));
@@ -1411,7 +1411,7 @@ impl Session {
                     return Err(e);
                 }
                 let what = format!("{}: {}", display_path(&child), display_str(&e.to_string()));
-                writeln!(err, "nfsc: get: {what}").map_err(local_err)?;
+                writeln!(err, "nfsclient: get: {what}").map_err(local_err)?;
                 failures.push(what);
             }
         }
@@ -1443,17 +1443,18 @@ impl Session {
             FileType::Directory => {
                 let key = (attr.fsid, attr.fileid);
                 if key.1 != 0 && ancestors.contains(&key) {
-                    writeln!(err, "nfsc: get: skipping directory loop {label}").map_err(local_err)
+                    writeln!(err, "nfsclient: get: skipping directory loop {label}")
+                        .map_err(local_err)
                 } else if ancestors.len() >= MAX_TREE_DEPTH {
                     writeln!(
                         err,
-                        "nfsc: get: skipping {label}: directory tree is too deep"
+                        "nfsclient: get: skipping {label}: directory tree is too deep"
                     )
                     .map_err(local_err)
                 } else if fs::symlink_metadata(child).is_ok_and(|m| m.file_type().is_symlink()) {
                     writeln!(
                         err,
-                        "nfsc: get: skipping {label}: a symbolic link is in the way"
+                        "nfsclient: get: skipping {label}: a symbolic link is in the way"
                     )
                     .map_err(local_err)
                 } else {
@@ -1462,9 +1463,9 @@ impl Session {
             }
             FileType::Regular => self.fetch_to_path(label, &cfh, &attr, child, opts, true, err),
             FileType::Symlink => {
-                writeln!(err, "nfsc: get: skipping symbolic link {label}").map_err(local_err)
+                writeln!(err, "nfsclient: get: skipping symbolic link {label}").map_err(local_err)
             }
-            _ => writeln!(err, "nfsc: get: skipping special file {label}").map_err(local_err),
+            _ => writeln!(err, "nfsclient: get: skipping special file {label}").map_err(local_err),
         }
     }
 
@@ -1501,7 +1502,7 @@ impl Session {
         if opts.no_clobber && existing.is_some() {
             return writeln!(
                 err,
-                "nfsc: put: skipping {label}: it exists on the server (-n)"
+                "nfsclient: put: skipping {label}: it exists on the server (-n)"
             )
             .map_err(local_err);
         }
@@ -1535,7 +1536,7 @@ impl Session {
         };
         let (fh, in_place, start) = match (opts.resume, part, existing) {
             (true, Some((fh, attr)), _) => (fh, false, attr.size),
-            // A partial file from an older nfsc (or another tool).
+            // A partial file from an older nfsclient (or another tool).
             (true, None, Some((fh, attr))) => (fh, true, attr.size),
             (_, Some((fh, _)), _) => {
                 let truncate = SetAttr {
@@ -1587,7 +1588,7 @@ impl Session {
                 // Never keep data that differs from the local file for a
                 // later -c. A partial file under the final name is left alone.
                 if !in_place && self.fs.remove(dir, &part_name).is_ok() {
-                    let _ = writeln!(err, "nfsc: put: removed {part_label} from the server");
+                    let _ = writeln!(err, "nfsclient: put: removed {part_label} from the server");
                 }
                 return Err(e);
             }
@@ -1595,18 +1596,21 @@ impl Session {
                 if opts.resume {
                     let _ = writeln!(
                         err,
-                        "nfsc: put: partial remote file {target} kept (up to {sent} of {size} \
+                        "nfsclient: put: partial remote file {target} kept (up to {sent} of {size} \
                          bytes sent); put -c checks it and continues"
                     );
                 } else if matches!(e, Error::GaveUp { .. }) {
                     // The server is not answering; removing would only wait again.
                     let _ = writeln!(
                         err,
-                        "nfsc: put: partial remote file {part_label} left on the server \
+                        "nfsclient: put: partial remote file {part_label} left on the server \
                          (up to {sent} of {size} bytes sent); put -c checks it and continues"
                     );
                 } else if self.fs.remove(dir, &part_name).is_ok() {
-                    let _ = writeln!(err, "nfsc: put: removed partial remote file {part_label}");
+                    let _ = writeln!(
+                        err,
+                        "nfsclient: put: removed partial remote file {part_label}"
+                    );
                 }
                 return Err(e);
             }
@@ -1617,7 +1621,7 @@ impl Session {
             ..SetAttr::default()
         };
         if let Err(e) = self.fs.setattr(&fh, &final_mode) {
-            let _ = writeln!(err, "nfsc: put: cannot set the mode of {target}: {e}");
+            let _ = writeln!(err, "nfsclient: put: cannot set the mode of {target}: {e}");
         }
         if !in_place && let Err(e) = self.fs.rename(dir, &part_name, dir, name) {
             if !opts.resume {
@@ -1766,7 +1770,7 @@ impl Session {
                     if depth + 1 >= MAX_TREE_DEPTH {
                         writeln!(
                             err,
-                            "nfsc: put: skipping {}: directory tree is too deep",
+                            "nfsclient: put: skipping {}: directory tree is too deep",
                             display_path(&path)
                         )
                         .map_err(local_err)
@@ -1787,7 +1791,7 @@ impl Session {
                 }
                 Ok(_) => writeln!(
                     err,
-                    "nfsc: put: skipping {} (not a regular file or directory)",
+                    "nfsclient: put: skipping {} (not a regular file or directory)",
                     display_path(&path)
                 )
                 .map_err(local_err),
@@ -1801,7 +1805,7 @@ impl Session {
                     return Err(e);
                 }
                 let what = format!("{}: {}", display_path(&path), display_str(&e.to_string()));
-                writeln!(err, "nfsc: put: {what}").map_err(local_err)?;
+                writeln!(err, "nfsclient: put: {what}").map_err(local_err)?;
                 failures.push(what);
             }
         }

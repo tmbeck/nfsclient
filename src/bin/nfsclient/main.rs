@@ -1,4 +1,4 @@
-//! nfsc CLI entry point. (portmap/CLI agent owns this directory.)
+//! nfsclient CLI entry point. (portmap/CLI agent owns this directory.)
 //! Logic lives in the submodules; this file only parses arguments and maps errors to exit codes.
 
 mod cli;
@@ -19,9 +19,9 @@ fn main() -> ExitCode {
     match cli::run(&cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(CmdError::Failed(msg)) => {
-            eprintln!("nfsc: {msg}");
+            eprintln!("nfsclient: {msg}");
             if msg.contains("reserved source port") {
-                eprintln!("nfsc: hint: {}", setcap_command());
+                eprintln!("nfsclient: hint: {}", setcap_command());
             }
             ExitCode::FAILURE
         }
@@ -33,6 +33,6 @@ fn main() -> ExitCode {
 fn setcap_command() -> String {
     let exe = std::env::current_exe()
         .map(|p| p.display().to_string())
-        .unwrap_or_else(|_| "$(command -v nfsc)".to_string());
+        .unwrap_or_else(|_| "$(command -v nfsclient)".to_string());
     format!("sudo setcap cap_net_bind_service=+ep '{exe}'  (repeat after each install)")
 }

@@ -1,4 +1,4 @@
-//! `nfsc shell`: connect to an export path, then run commands interactively,
+//! `nfsclient shell`: connect to an export path, then run commands interactively,
 //! from `-c`, or from a pipe.
 //!
 //! - Interactive (stdin is a terminal, no `-c`): rustyline with history and tab
@@ -12,7 +12,7 @@
 //!   closed stdout pipe (`cat x | head`) stops it quietly with status 141.
 
 /// The shell command summary, as a literal so it can be `concat!`ed into
-/// `nfsc shell --help` and printed by the in-shell `help`.
+/// `nfsclient shell --help` and printed by the in-shell `help`.
 macro_rules! shell_summary {
     () => {
         "  ls [-l] [path]               list (alias dir); * ? match in the last component
@@ -29,15 +29,15 @@ macro_rules! shell_summary {
     };
 }
 
-/// Text after the options in `nfsc shell --help`.
+/// Text after the options in `nfsclient shell --help`.
 pub const CLI_HELP: &str = concat!(
     "Commands (interactive, or ';'-separated in -c):\n",
     shell_summary!(),
     "\n\nInteractive: Tab completes; Ctrl-C stops a transfer; Ctrl-D exits.\n\
-     Permission denied? sudo setcap cap_net_bind_service=+ep \"$(command -v nfsc)\"\n\
+     Permission denied? sudo setcap cap_net_bind_service=+ep \"$(command -v nfsclient)\"\n\
      Exit status: 0 ok, 1 command failed, 130 Ctrl-C, 141 stdout pipe closed.\n\
-     Example: nfsc shell nas:/srv -c 'cd vm; get -c disk.img'\n\
-     More: 'help <cmd>' in the shell; global options: nfsc --help"
+     Example: nfsclient shell nas:/srv -c 'cd vm; get -c disk.img'\n\
+     More: 'help <cmd>' in the shell; global options: nfsclient --help"
 );
 
 mod checksum;
@@ -56,7 +56,7 @@ mod transfer;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::PathBuf;
 
-use nfsc::fs::ConnectOptions;
+use nfsclient::fs::ConnectOptions;
 use rustyline::Editor;
 use rustyline::error::ReadlineError;
 use rustyline::history::DefaultHistory;
@@ -104,8 +104,8 @@ pub fn run(g: &Globals, args: &ShellArgs) -> Result<(), CmdError> {
         mount_port: g.mount_port,
         version: args.nfs_version.into(),
     };
-    let located = |e: nfsc::Error| CmdError::Failed(format!("{}: {e}", target.path));
-    let conn = nfsc::fs::connect(ip, target.path.as_bytes(), &opts).map_err(located)?;
+    let located = |e: nfsclient::Error| CmdError::Failed(format!("{}: {e}", target.path));
+    let conn = nfsclient::fs::connect(ip, target.path.as_bytes(), &opts).map_err(located)?;
     let label = if target.host.contains(':') {
         format!("[{}]", target.host)
     } else {
@@ -115,7 +115,7 @@ pub fn run(g: &Globals, args: &ShellArgs) -> Result<(), CmdError> {
     sess.progress = io::stderr().is_terminal();
     sess.interrupt = interrupt::global();
     if let Err(e) = interrupt::install_handler() {
-        eprintln!("nfsc: warning: Ctrl-C cannot be caught: {e}");
+        eprintln!("nfsclient: warning: Ctrl-C cannot be caught: {e}");
     }
 
     if let Some(cmds) = script {
@@ -148,7 +148,7 @@ fn run_script_to(
         match sess.execute(words, out, err) {
             Ok(Flow::Continue) => {
                 if sess.interrupt_requested() {
-                    let _ = writeln!(err, "nfsc: interrupted");
+                    let _ = writeln!(err, "nfsclient: interrupted");
                     return Err(CmdError::Reported(EXIT_INTERRUPTED));
                 }
             }
@@ -223,7 +223,7 @@ fn interactive_loop(
         let cmds = match line::parse_script(&line) {
             Ok(cmds) => cmds,
             Err(msg) => {
-                eprintln!("nfsc: {msg}");
+                eprintln!("nfsclient: {msg}");
                 continue;
             }
         };
@@ -236,7 +236,7 @@ fn interactive_loop(
             match sess.execute(words, &mut stdout.lock(), &mut stderr.lock()) {
                 Ok(Flow::Continue) => {
                     if sess.interrupt_requested() {
-                        eprintln!("nfsc: interrupted");
+                        eprintln!("nfsclient: interrupted");
                         break;
                     }
                 }
@@ -253,11 +253,11 @@ fn interactive_loop(
     }
 }
 
-/// `$XDG_STATE_HOME/nfsc/history`, or `~/.local/state/nfsc/history`.
+/// `$XDG_STATE_HOME/nfsclient/history`, or `~/.local/state/nfsclient/history`.
 fn history_path() -> Option<PathBuf> {
     let state = std::env::var_os("XDG_STATE_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))?;
-    Some(state.join("nfsc").join("history"))
+    Some(state.join("nfsclient").join("history"))
 }

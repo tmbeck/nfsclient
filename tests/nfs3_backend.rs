@@ -17,12 +17,12 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use nfsc::error::Error;
-use nfsc::fs::{
+use nfsclient::error::Error;
+use nfsclient::fs::{
     ConnectOptions, Connected, CreateMode, FileHandle, FileType, Filesystem, NfsVersion, SetAttr,
     Status, VersionPref, connect,
 };
-use nfsc::rpc::{Auth, PortMode, Proto, RetryPolicy, RpcOptions};
+use nfsclient::rpc::{Auth, PortMode, Proto, RetryPolicy, RpcOptions};
 
 use server::{
     COMMIT, Config, FSINFO, FakeNfs3, Fault, Fsinfo, GETATTR, MOUNT_PROG, NFS_PROG,
@@ -113,7 +113,7 @@ impl Fnv {
 
 /// What a read_stream delivered, checked byte for byte against a pattern file.
 struct Checked {
-    result: nfsc::Result<u64>,
+    result: nfsclient::Result<u64>,
     /// Bytes delivered that matched the pattern at their offset (all of them,
     /// or the check panicked).
     delivered: u64,
@@ -146,7 +146,7 @@ fn stream_pattern(
 }
 
 /// Bytes from `data` to `write_stream`, in odd-sized pieces.
-fn write_from(fs: &mut dyn Filesystem, fh: &FileHandle, data: &[u8]) -> nfsc::Result<u64> {
+fn write_from(fs: &mut dyn Filesystem, fh: &FileHandle, data: &[u8]) -> nfsclient::Result<u64> {
     let mut at = 0usize;
     fs.write_stream(fh, 0, &mut |buf| {
         let n = buf.len().min(data.len() - at).min(50_000);
@@ -166,7 +166,7 @@ fn read_all(fs: &mut dyn Filesystem, fh: &FileHandle) -> Vec<u8> {
     out
 }
 
-fn sorted_names(entries: &[nfsc::fs::DirEntry]) -> Vec<Vec<u8>> {
+fn sorted_names(entries: &[nfsclient::fs::DirEntry]) -> Vec<Vec<u8>> {
     let mut v: Vec<Vec<u8>> = entries.iter().map(|e| e.name.clone()).collect();
     v.sort();
     v
@@ -200,8 +200,8 @@ fn basic(proto: Proto) {
         Proto::Udp => assert_eq!(
             (fs.max_read(), fs.max_write()),
             (
-                nfsc::nfs3::backend::UDP_MAX_TRANSFER,
-                nfsc::nfs3::backend::UDP_MAX_TRANSFER
+                nfsclient::nfs3::backend::UDP_MAX_TRANSFER,
+                nfsclient::nfs3::backend::UDP_MAX_TRANSFER
             )
         ),
     }
@@ -599,8 +599,8 @@ fn huge_fsinfo_sizes_are_capped() {
     assert_eq!(
         (fs.max_read(), fs.max_write()),
         (
-            nfsc::nfs3::backend::UDP_MAX_TRANSFER,
-            nfsc::nfs3::backend::UDP_MAX_TRANSFER
+            nfsclient::nfs3::backend::UDP_MAX_TRANSFER,
+            nfsclient::nfs3::backend::UDP_MAX_TRANSFER
         )
     );
 }

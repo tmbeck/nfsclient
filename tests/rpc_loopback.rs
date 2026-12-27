@@ -6,9 +6,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use nfsc::error::{AcceptError, Error};
-use nfsc::rpc::{Auth, PortMode, Proto, RpcClient, RpcOptions};
-use nfsc::xdr::{Opaque, to_bytes};
+use nfsclient::error::{AcceptError, Error};
+use nfsclient::rpc::{Auth, PortMode, Proto, RpcClient, RpcOptions};
+use nfsclient::xdr::{Opaque, to_bytes};
 
 const PROG: u32 = 0x2000_0001;
 const VERS: u32 = 3;

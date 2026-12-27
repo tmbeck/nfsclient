@@ -4,8 +4,8 @@
 
 use std::net::{IpAddr, ToSocketAddrs};
 
-use nfsc::fs::{ConnectOptions, Connected, FileType, NfsVersion, VersionPref};
-use nfsc::rpc::{Auth, RpcOptions};
+use nfsclient::fs::{ConnectOptions, Connected, FileType, NfsVersion, VersionPref};
+use nfsclient::rpc::{Auth, RpcOptions};
 
 fn target() -> Option<(IpAddr, Vec<u8>)> {
     let v = std::env::var("NFSC_TEST_RO").ok()?;
@@ -36,7 +36,7 @@ fn exercise(minor: Option<u32>) {
         return;
     };
     let Connected { mut fs, .. } =
-        nfsc::nfs4::connect(ip, &path, minor, &opts(minor)).expect("connect");
+        nfsclient::nfs4::connect(ip, &path, minor, &opts(minor)).expect("connect");
     let root = fs.root();
     let attr = fs.getattr(&root).expect("getattr root");
     assert_eq!(attr.ftype, FileType::Directory);

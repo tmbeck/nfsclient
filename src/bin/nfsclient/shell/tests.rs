@@ -1,4 +1,4 @@
-//! Shell behaviour against an in-memory export (`nfsc::memfs::MemFs`).
+//! Shell behaviour against an in-memory export (`nfsclient::memfs::MemFs`).
 //! Session paths are shown as `/export/...`, matching the export name given to `Session::new`.
 
 use std::cell::RefCell;
@@ -10,8 +10,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 
-use nfsc::fs::{Attr, CreateMode, DirEntry, FileHandle, Filesystem, FsStat, NfsVersion, SetAttr};
-use nfsc::memfs::MemFs;
+use nfsclient::fs::{
+    Attr, CreateMode, DirEntry, FileHandle, Filesystem, FsStat, NfsVersion, SetAttr,
+};
+use nfsclient::memfs::MemFs;
 
 use super::complete::ShellHelper;
 use super::line::parse_script;
@@ -119,7 +121,7 @@ fn ls_of_a_file_or_link_shows_one_entry() {
     );
     assert_eq!(
         fails(&mut s, "ls nope"),
-        "nfsc: ls: nope: no such file or directory"
+        "nfsclient: ls: nope: no such file or directory"
     );
 }
 
@@ -171,13 +173,13 @@ fn cd_errors_name_the_path() {
     let mut s = session(fixture());
     assert_eq!(
         fails(&mut s, "cd nope"),
-        "nfsc: cd: nope: no such file or directory"
+        "nfsclient: cd: nope: no such file or directory"
     );
     assert_eq!(
         fails(&mut s, "cd b.txt"),
-        "nfsc: cd: b.txt: not a directory"
+        "nfsclient: cd: b.txt: not a directory"
     );
-    assert_eq!(fails(&mut s, "cd ln"), "nfsc: cd: ln: not a directory");
+    assert_eq!(fails(&mut s, "cd ln"), "nfsclient: cd: ln: not a directory");
 }
 
 #[test]
@@ -207,7 +209,7 @@ fn symlinks_pointing_outside_the_export_are_refused() {
     let mut s = session(fs);
     assert_eq!(
         fails(&mut s, "cd out"),
-        "nfsc: cd: out: symbolic link target '/etc/passwd' is outside the export"
+        "nfsclient: cd: out: symbolic link target '/etc/passwd' is outside the export"
     );
     // A dangling or outside link is still listed and stat'ed as itself.
     assert_eq!(
@@ -224,7 +226,7 @@ fn symlink_loops_are_bounded() {
     let mut s = session(fs);
     assert_eq!(
         fails(&mut s, "cd loop1"),
-        "nfsc: cd: loop1: too many levels of symbolic links"
+        "nfsclient: cd: loop1: too many levels of symbolic links"
     );
 }
 
@@ -243,7 +245,10 @@ fn stat_shows_link_targets_without_following() {
         text.contains("symbolic link") && text.contains("regular file"),
         "{text}"
     );
-    assert_eq!(fails(&mut s, "stat"), "nfsc: stat: usage: stat path...");
+    assert_eq!(
+        fails(&mut s, "stat"),
+        "nfsclient: stat: usage: stat path..."
+    );
 }
 
 #[test]
@@ -251,8 +256,8 @@ fn cat_streams_contents_and_refuses_directories() {
     let mut s = session(fixture());
     assert_eq!(ok(&mut s, "cat b.txt"), "hello");
     assert_eq!(ok(&mut s, "cat ln"), "hello", "cat follows symlinks");
-    assert_eq!(fails(&mut s, "cat a"), "nfsc: cat: a: is a directory");
-    assert_eq!(fails(&mut s, "cat"), "nfsc: cat: usage: cat path");
+    assert_eq!(fails(&mut s, "cat a"), "nfsclient: cat: a: is a directory");
+    assert_eq!(fails(&mut s, "cat"), "nfsclient: cat: usage: cat path");
 }
 
 #[test]
@@ -260,10 +265,10 @@ fn mkdir_quotes_and_errors() {
     let mut s = session(fixture());
     ok(&mut s, "mkdir newdir \"with space\"");
     assert!(ok(&mut s, "ls").contains("with space"));
-    assert_eq!(fails(&mut s, "mkdir a"), "nfsc: mkdir: a: file exists");
+    assert_eq!(fails(&mut s, "mkdir a"), "nfsclient: mkdir: a: file exists");
     assert_eq!(
         fails(&mut s, "mkdir x/y"),
-        "nfsc: mkdir: x/y: no such file or directory"
+        "nfsclient: mkdir: x/y: no such file or directory"
     );
 }
 
@@ -274,12 +279,12 @@ fn rm_rmdir_and_their_errors() {
     assert!(!ok(&mut s, "ls").contains("b.txt"));
     assert_eq!(
         fails(&mut s, "rm nope"),
-        "nfsc: rm: nope: no such file or directory"
+        "nfsclient: rm: nope: no such file or directory"
     );
-    assert_eq!(fails(&mut s, "rm a"), "nfsc: rm: a: is a directory");
+    assert_eq!(fails(&mut s, "rm a"), "nfsclient: rm: a: is a directory");
     assert_eq!(
         fails(&mut s, "rmdir a"),
-        "nfsc: rmdir: a: directory not empty"
+        "nfsclient: rmdir: a: directory not empty"
     );
     ok(&mut s, "rm a/inner.txt; rmdir a");
     assert_eq!(ok(&mut s, "ls"), "ln\n");
@@ -295,7 +300,7 @@ fn mv_renames_and_moves_into_directories() {
     assert_eq!(ok(&mut s, "cat moved.txt"), "hello");
     assert_eq!(
         fails(&mut s, "cat b.txt"),
-        "nfsc: cat: b.txt: no such file or directory"
+        "nfsclient: cat: b.txt: no such file or directory"
     );
     ok(&mut s, "mv moved.txt a");
     assert_eq!(ok(&mut s, "cat a/moved.txt"), "hello");
@@ -303,9 +308,12 @@ fn mv_renames_and_moves_into_directories() {
     assert_eq!(ok(&mut s, "cat a/renamed.txt"), "inner data");
     assert_eq!(
         fails(&mut s, "mv nope x"),
-        "nfsc: mv: nope: no such file or directory"
+        "nfsclient: mv: nope: no such file or directory"
     );
-    assert_eq!(fails(&mut s, "mv a x y"), "nfsc: mv: usage: mv src dst");
+    assert_eq!(
+        fails(&mut s, "mv a x y"),
+        "nfsclient: mv: usage: mv src dst"
+    );
 }
 
 #[test]
@@ -329,7 +337,7 @@ fn ln_hard_and_symbolic_links() {
     );
     assert_eq!(
         fails(&mut s, "ln b.txt hard"),
-        "nfsc: ln: hard: file exists"
+        "nfsclient: ln: hard: file exists"
     );
 }
 
@@ -340,7 +348,7 @@ fn chmod_and_chown() {
     assert!(ok(&mut s, "stat b.txt").contains("Access: (0600/-rw-------)"));
     assert_eq!(
         fails(&mut s, "chmod 999 b.txt"),
-        "nfsc: chmod: invalid mode '999'"
+        "nfsclient: chmod: invalid mode '999'"
     );
     ok(&mut s, "chown 1000:100 b.txt");
     let st = ok(&mut s, "stat b.txt");
@@ -352,7 +360,7 @@ fn chmod_and_chown() {
     assert!(ok(&mut s, "stat b.txt").contains("Gid: (    7/       7)"));
     assert_eq!(
         fails(&mut s, "chown bob b.txt"),
-        "nfsc: chown: invalid owner 'bob' (use uid, uid:gid or :gid)"
+        "nfsclient: chown: invalid owner 'bob' (use uid, uid:gid or :gid)"
     );
 }
 
@@ -395,12 +403,15 @@ fn unknown_commands_and_bad_options_are_reported() {
     let mut s = session(fixture());
     assert_eq!(
         fails(&mut s, "frob"),
-        "nfsc: frob: unknown command (try help)"
+        "nfsclient: frob: unknown command (try help)"
     );
-    assert_eq!(fails(&mut s, "ls -z"), "nfsc: ls: invalid option -- 'z'");
+    assert_eq!(
+        fails(&mut s, "ls -z"),
+        "nfsclient: ls: invalid option -- 'z'"
+    );
     assert_eq!(
         fails(&mut s, "get"),
-        "nfsc: get: usage: get [-rcknpV] remote... [local]"
+        "nfsclient: get: usage: get [-rcknpV] remote... [local]"
     );
 }
 
@@ -415,10 +426,13 @@ fn globs_expand_the_final_component_and_skip_dotfiles() {
     assert_eq!(ok(&mut s, "ls .*.tmp"), ".dot.tmp\n");
     assert_eq!(ok(&mut s, "ls a/*.txt"), "a/inner.txt\n");
     assert_eq!(ok(&mut s, "ls ?.txt"), "b.txt\n");
-    assert_eq!(fails(&mut s, "ls *.none"), "nfsc: ls: *.none: no match");
+    assert_eq!(
+        fails(&mut s, "ls *.none"),
+        "nfsclient: ls: *.none: no match"
+    );
     assert_eq!(
         fails(&mut s, "ls *x/*.txt"),
-        "nfsc: ls: *x/*.txt: wildcards are only supported in the last path component"
+        "nfsclient: ls: *x/*.txt: wildcards are only supported in the last path component"
     );
     assert!(ok(&mut s, "stat *.tmp").matches("  File: ").count() == 2);
     ok(&mut s, "rm *.tmp");
@@ -442,7 +456,7 @@ fn glob_skips_names_that_are_not_utf8() {
     )
     .unwrap();
     let mut s = session(fs);
-    assert_eq!(fails(&mut s, "ls bad*"), "nfsc: ls: bad*: no match");
+    assert_eq!(fails(&mut s, "ls bad*"), "nfsclient: ls: bad*: no match");
 }
 
 #[test]
@@ -461,7 +475,7 @@ fn lcd_changes_the_local_directory_and_reports_errors() {
     let err = fails(&mut s, "lcd /definitely/not/here");
     assert_eq!(
         err,
-        "nfsc: lcd: /definitely/not/here: No such file or directory"
+        "nfsclient: lcd: /definitely/not/here: No such file or directory"
     );
     let _ = fs::remove_dir_all(&dir);
 }
@@ -510,7 +524,7 @@ fn get_and_put_round_trip_a_tree_with_modes() {
 
     assert_eq!(
         fails(&mut s, "get tree"),
-        "nfsc: get: tree: is a directory (use -r)"
+        "nfsclient: get: tree: is a directory (use -r)"
     );
     let _ = fs::remove_dir_all(&root);
 }
@@ -563,7 +577,7 @@ fn get_file_variants_overwrite_and_stream() {
 
     assert_eq!(
         fails(&mut s, "get nope"),
-        "nfsc: get: nope: no such file or directory"
+        "nfsclient: get: nope: no such file or directory"
     );
     let _ = fs::remove_dir_all(&dir);
 }
@@ -579,7 +593,7 @@ fn get_with_globs_takes_several_files_into_a_directory() {
 
     assert_eq!(
         fails(&mut s, "get *.tmp nowhere"),
-        "nfsc: get: nowhere: several files need a local directory as destination"
+        "nfsclient: get: nowhere: several files need a local directory as destination"
     );
     let r = run(&mut s, "get *.tmp");
     assert!(r.failure.is_none(), "{:?}", r.failure);
@@ -633,12 +647,12 @@ fn put_overwrites_and_places_into_directories() {
 
     assert_eq!(
         fails(&mut s, "put missing.txt"),
-        "nfsc: put: missing.txt: No such file or directory"
+        "nfsclient: put: missing.txt: No such file or directory"
     );
     fs::create_dir_all(dir.join("ldir")).unwrap();
     assert_eq!(
         fails(&mut s, "put ldir"),
-        "nfsc: put: ldir: is a directory (use -r)"
+        "nfsclient: put: ldir: is a directory (use -r)"
     );
     let _ = fs::remove_dir_all(&dir);
 }
@@ -708,7 +722,7 @@ fn commands_in_a_script_stop_at_the_first_failure() {
     assert_eq!(String::from_utf8(out).unwrap(), "/export/a\n");
     assert_eq!(
         String::from_utf8(err).unwrap(),
-        "nfsc: cd: nope: no such file or directory\n"
+        "nfsclient: cd: nope: no such file or directory\n"
     );
 }
 
@@ -866,28 +880,33 @@ impl Filesystem for Tripwire {
     fn max_write(&self) -> u32 {
         self.fs.borrow().max_write()
     }
-    fn getattr(&mut self, fh: &FileHandle) -> nfsc::Result<Attr> {
+    fn getattr(&mut self, fh: &FileHandle) -> nfsclient::Result<Attr> {
         self.fs.borrow_mut().getattr(fh)
     }
-    fn setattr(&mut self, fh: &FileHandle, attrs: &SetAttr) -> nfsc::Result<Attr> {
+    fn setattr(&mut self, fh: &FileHandle, attrs: &SetAttr) -> nfsclient::Result<Attr> {
         self.fs.borrow_mut().setattr(fh, attrs)
     }
-    fn lookup(&mut self, dir: &FileHandle, name: &[u8]) -> nfsc::Result<(FileHandle, Attr)> {
+    fn lookup(&mut self, dir: &FileHandle, name: &[u8]) -> nfsclient::Result<(FileHandle, Attr)> {
         self.fs.borrow_mut().lookup(dir, name)
     }
-    fn readdir(&mut self, dir: &FileHandle) -> nfsc::Result<Vec<DirEntry>> {
+    fn readdir(&mut self, dir: &FileHandle) -> nfsclient::Result<Vec<DirEntry>> {
         self.fs.borrow_mut().readdir(dir)
     }
-    fn readlink(&mut self, fh: &FileHandle) -> nfsc::Result<Vec<u8>> {
+    fn readlink(&mut self, fh: &FileHandle) -> nfsclient::Result<Vec<u8>> {
         self.fs.borrow_mut().readlink(fh)
     }
-    fn read(&mut self, fh: &FileHandle, offset: u64, count: u32) -> nfsc::Result<(Vec<u8>, bool)> {
+    fn read(
+        &mut self,
+        fh: &FileHandle,
+        offset: u64,
+        count: u32,
+    ) -> nfsclient::Result<(Vec<u8>, bool)> {
         self.tick();
         if let Some((bad, from)) = &self.fail_reads
             && bad == fh
             && offset >= *from
         {
-            return Err(nfsc::Error::Nfs(nfsc::fs::Status::Io));
+            return Err(nfsclient::Error::Nfs(nfsclient::fs::Status::Io));
         }
         let (mut data, eof) = self.fs.borrow_mut().read(fh, offset, count)?;
         if let Some((bad, at, left)) = &mut self.corrupt_reads
@@ -901,13 +920,13 @@ impl Filesystem for Tripwire {
         }
         Ok((data, eof))
     }
-    fn write(&mut self, fh: &FileHandle, offset: u64, data: &[u8]) -> nfsc::Result<u32> {
+    fn write(&mut self, fh: &FileHandle, offset: u64, data: &[u8]) -> nfsclient::Result<u32> {
         self.tick();
         if self
             .fail_writes
             .is_some_and(|from| offset + data.len() as u64 > from)
         {
-            return Err(nfsc::Error::Nfs(nfsc::fs::Status::Io));
+            return Err(nfsclient::Error::Nfs(nfsclient::fs::Status::Io));
         }
         if let Some((at, left)) = &mut self.corrupt_writes
             && *left > 0
@@ -927,7 +946,7 @@ impl Filesystem for Tripwire {
         name: &[u8],
         mode: CreateMode,
         attrs: &SetAttr,
-    ) -> nfsc::Result<(FileHandle, Attr)> {
+    ) -> nfsclient::Result<(FileHandle, Attr)> {
         self.fs.borrow_mut().create(dir, name, mode, attrs)
     }
     fn mkdir(
@@ -935,7 +954,7 @@ impl Filesystem for Tripwire {
         dir: &FileHandle,
         name: &[u8],
         attrs: &SetAttr,
-    ) -> nfsc::Result<(FileHandle, Attr)> {
+    ) -> nfsclient::Result<(FileHandle, Attr)> {
         self.fs.borrow_mut().mkdir(dir, name, attrs)
     }
     fn symlink(
@@ -944,16 +963,21 @@ impl Filesystem for Tripwire {
         name: &[u8],
         target: &[u8],
         attrs: &SetAttr,
-    ) -> nfsc::Result<(FileHandle, Attr)> {
+    ) -> nfsclient::Result<(FileHandle, Attr)> {
         self.fs.borrow_mut().symlink(dir, name, target, attrs)
     }
-    fn link(&mut self, target: &FileHandle, dir: &FileHandle, name: &[u8]) -> nfsc::Result<()> {
+    fn link(
+        &mut self,
+        target: &FileHandle,
+        dir: &FileHandle,
+        name: &[u8],
+    ) -> nfsclient::Result<()> {
         self.fs.borrow_mut().link(target, dir, name)
     }
-    fn remove(&mut self, dir: &FileHandle, name: &[u8]) -> nfsc::Result<()> {
+    fn remove(&mut self, dir: &FileHandle, name: &[u8]) -> nfsclient::Result<()> {
         self.fs.borrow_mut().remove(dir, name)
     }
-    fn rmdir(&mut self, dir: &FileHandle, name: &[u8]) -> nfsc::Result<()> {
+    fn rmdir(&mut self, dir: &FileHandle, name: &[u8]) -> nfsclient::Result<()> {
         self.fs.borrow_mut().rmdir(dir, name)
     }
     fn rename(
@@ -962,15 +986,15 @@ impl Filesystem for Tripwire {
         from_name: &[u8],
         to_dir: &FileHandle,
         to_name: &[u8],
-    ) -> nfsc::Result<()> {
+    ) -> nfsclient::Result<()> {
         self.fs
             .borrow_mut()
             .rename(from_dir, from_name, to_dir, to_name)
     }
-    fn fsstat(&mut self, fh: &FileHandle) -> nfsc::Result<FsStat> {
+    fn fsstat(&mut self, fh: &FileHandle) -> nfsclient::Result<FsStat> {
         self.fs.borrow_mut().fsstat(fh)
     }
-    fn disconnect(&mut self) -> nfsc::Result<()> {
+    fn disconnect(&mut self) -> nfsclient::Result<()> {
         self.fs.borrow_mut().disconnect()
     }
 }
@@ -1147,7 +1171,7 @@ fn ctrl_c_with_no_transfer_running_stops_a_script_with_status_130() {
         "/export\n",
         "only the first command ran"
     );
-    assert_eq!(String::from_utf8(err).unwrap(), "nfsc: interrupted\n");
+    assert_eq!(String::from_utf8(err).unwrap(), "nfsclient: interrupted\n");
 }
 
 #[test]
@@ -1166,7 +1190,7 @@ fn ctrl_c_during_get_removes_the_partial_file() {
     lcd(&mut s, &dir);
     assert_eq!(
         fails(&mut s, "get big.bin"),
-        "nfsc: get: big.bin: interrupted"
+        "nfsclient: get: big.bin: interrupted"
     );
     assert!(
         !dir.join("big.bin").exists(),
@@ -1195,7 +1219,10 @@ fn ctrl_c_during_put_removes_the_remote_part_and_put_c_keeps_it() {
     );
     lcd(&mut s, &dir);
     let r = run(&mut s, "put up.bin");
-    assert_eq!(r.failure.as_deref(), Some("nfsc: put: up.bin: interrupted"));
+    assert_eq!(
+        r.failure.as_deref(),
+        Some("nfsclient: put: up.bin: interrupted")
+    );
     assert!(
         r.err
             .contains("removed partial remote file up.bin.nfsc-part"),
@@ -1217,7 +1244,10 @@ fn ctrl_c_during_put_removes_the_remote_part_and_put_c_keeps_it() {
     );
     lcd(&mut s, &dir);
     let r = run(&mut s, "put -c up.bin new.bin");
-    assert_eq!(r.failure.as_deref(), Some("nfsc: put: up.bin: interrupted"));
+    assert_eq!(
+        r.failure.as_deref(),
+        Some("nfsclient: put: up.bin: interrupted")
+    );
     assert!(
         r.err
             .contains("partial remote file new.bin.nfsc-part kept (up to 1024 of 8192 bytes sent); put -c checks it and continues"),
@@ -1259,7 +1289,7 @@ fn a_failed_put_leaves_no_final_file_and_keeps_an_existing_one() {
     lcd(&mut s, &dir);
 
     let msg = fails(&mut s, "put big.bin");
-    assert!(msg.starts_with("nfsc: put: big.bin: "), "{msg}");
+    assert!(msg.starts_with("nfsclient: put: big.bin: "), "{msg}");
     assert!(
         backend.borrow().attr_at("big.bin").is_none(),
         "no final name"
@@ -1947,7 +1977,7 @@ fn get_r_stops_at_the_first_error_without_keep_going() {
     let r = run(&mut s, "get -r t");
     let msg = r.failure.expect("the tree fails");
     assert!(
-        msg.starts_with("nfsc: get: t: ") && msg.contains("t/b.bin: "),
+        msg.starts_with("nfsclient: get: t: ") && msg.contains("t/b.bin: "),
         "the failure names the file: {msg}"
     );
     assert!(dir.join("t/a.bin").exists());
@@ -1966,13 +1996,17 @@ fn get_r_keep_going_fetches_the_rest_and_fails_with_a_summary() {
     let r = run(&mut s, "get -r -k t");
     assert_eq!(
         r.failure.as_deref(),
-        Some("nfsc: get: 2 items failed (listed above)")
+        Some("nfsclient: get: 2 items failed (listed above)")
     );
     assert_eq!(fs::read(dir.join("t/a.bin")).unwrap(), b"aaaa");
     assert_eq!(fs::read(dir.join("t/sub/d.txt")).unwrap(), b"dddd");
     assert!(!dir.join("t/b.bin").exists());
     assert!(!dir.join("t/b.bin.nfsc-part").exists());
-    let summary = r.err.split("nfsc: get: failed:\n").nth(1).unwrap_or("");
+    let summary = r
+        .err
+        .split("nfsclient: get: failed:\n")
+        .nth(1)
+        .unwrap_or("");
     let listed: Vec<&str> = summary.lines().collect();
     assert_eq!(listed.len(), 2, "{}", r.err);
     assert!(listed[0].contains("t/b.bin: "), "{}", r.err);
@@ -2106,12 +2140,12 @@ fn sum_prints_sha256sum_lines() {
     assert!(lines[1].ends_with("  a/inner.txt"), "{out}");
     assert_eq!(
         fails(&mut s, "sum -a md4 b.txt"),
-        "nfsc: sum: unknown algorithm 'md4' (use sha256, sha512)"
+        "nfsclient: sum: unknown algorithm 'md4' (use sha256, sha512)"
     );
     // A bad path is reported; the others are still summed and the command fails.
     let r = run(&mut s, "sum a nothere b.txt");
     assert!(r.out.ends_with("  b.txt\n"), "{}", r.out);
-    assert!(r.err.contains("nfsc: sum: a: "), "{}", r.err);
+    assert!(r.err.contains("nfsclient: sum: a: "), "{}", r.err);
     assert!(r.failure.unwrap().contains("2 items failed"));
 }
 
@@ -2243,11 +2277,11 @@ fn get_takes_several_remote_arguments_into_a_local_directory() {
     }
     assert_eq!(
         fails(&mut s, "get b.txt a/inner.txt nowhere"),
-        "nfsc: get: nowhere: several files need a local directory as destination"
+        "nfsclient: get: nowhere: several files need a local directory as destination"
     );
     assert_eq!(
         fails(&mut s, "get b.txt missing/"),
-        "nfsc: get: missing/: no such local directory"
+        "nfsclient: get: missing/: no such local directory"
     );
     // Two arguments keep their meaning: remote, then local name.
     ok(&mut s, "get b.txt renamed.txt");

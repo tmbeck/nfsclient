@@ -20,11 +20,11 @@ use std::net::{IpAddr, ToSocketAddrs};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::time::Instant;
 
-use nfsc::error::{Error, Result};
-use nfsc::fs::{
+use nfsclient::error::{Error, Result};
+use nfsclient::fs::{
     ConnectOptions, CreateMode, FileHandle, Filesystem, NfsVersion, SetAttr, VersionPref, connect,
 };
-use nfsc::rpc::{Auth, RpcOptions};
+use nfsclient::rpc::{Auth, RpcOptions};
 
 const RW_KEYS: [(&str, &str); 2] = [
     ("ganesha", "NFSC_TEST_RW_GANESHA"),

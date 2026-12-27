@@ -3,9 +3,9 @@
 
 use std::net::ToSocketAddrs;
 
-use nfsc::Error;
-use nfsc::portmap;
-use nfsc::rpc::{Proto, RpcOptions};
+use nfsclient::Error;
+use nfsclient::portmap;
+use nfsclient::rpc::{Proto, RpcOptions};
 
 fn host_ip() -> Option<std::net::IpAddr> {
     let host = match std::env::var("NFSC_TEST_HOST") {

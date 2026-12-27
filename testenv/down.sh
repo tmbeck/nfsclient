@@ -1,5 +1,5 @@
 #!/bin/bash
-# Stop and remove the nfsc test servers, their scratch volumes and network,
+# Stop and remove the nfsclient test servers, their scratch volumes and network,
 # then remove the env file. Idempotent. Leaves images and the nfsd module alone.
 #   down.sh [knfsd|ganesha|all]     default: all
 set -uo pipefail
