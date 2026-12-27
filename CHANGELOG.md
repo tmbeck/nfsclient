@@ -18,6 +18,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The `NFSC_*` environment variables and the `.nfsc-part` suffix of partial
   transfers keep their names, so existing settings and resumable files work.
 
+### Fixed
+
+- Shell: quoting or escaping `*` and `?` now keeps them from being wildcards.
+  Before, `rm 'a*b'` removed every file that matched `a*b`, not only the file
+  with that name. This also applies to `ls`, `stat`, `get`, `put`, `sum` and
+  `du`. Tab completion keeps `*` and `?` escaped in a path it completes.
+
 ## [1.3.2] - 2026-12-07
 
 ### Changed

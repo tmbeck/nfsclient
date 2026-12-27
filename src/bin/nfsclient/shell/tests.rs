@@ -466,6 +466,95 @@ fn quoting_reaches_the_command() {
     assert_eq!(ok(&mut s, "cat 'new name.txt'"), "hello");
 }
 
+/// A file named `a*b` next to files that the pattern `a*b` also matches.
+fn wildcard_names() -> MemFs {
+    let mut fs = MemFs::new();
+    fs.clock = NOW;
+    for name in ["a*b", "a1b", "a2b", "w?", "wx"] {
+        fs.add_file(name, name.as_bytes()).unwrap();
+    }
+    fs
+}
+
+#[test]
+fn rm_of_a_quoted_wildcard_removes_only_that_name() {
+    for line in [
+        "rm 'a*b'",
+        "rm \"a*b\"",
+        r"rm a\*b",
+        "rm a'*'b",
+        "rm -r 'a*b'",
+    ] {
+        let mut s = session(wildcard_names());
+        ok(&mut s, line);
+        assert_eq!(ok(&mut s, "ls"), "a1b  a2b  w?   wx\n", "{line}");
+    }
+    let mut s = session(wildcard_names());
+    ok(&mut s, r"rm w\?");
+    assert_eq!(ok(&mut s, "ls"), "a*b  a1b  a2b  wx\n");
+    ok(&mut s, "rm a*b");
+    assert_eq!(ok(&mut s, "ls"), "wx\n", "unquoted wildcards still expand");
+}
+
+#[test]
+fn rm_of_a_quoted_wildcard_that_names_no_file_removes_nothing() {
+    let mut s = session(wildcard_names());
+    assert_eq!(
+        fails(&mut s, "rm 'a?b'"),
+        "nfsclient: rm: a?b: no such file or directory"
+    );
+    assert_eq!(ok(&mut s, "ls"), "a*b  a1b  a2b  w?   wx\n");
+}
+
+#[test]
+fn quoted_and_unquoted_wildcards_mix_in_one_word() {
+    let mut fs = wildcard_names();
+    fs.add_file("a*c", b"").unwrap();
+    fs.add_dir("d*").unwrap();
+    fs.add_file("d*/one", b"").unwrap();
+    fs.add_dir("dd").unwrap();
+    fs.add_file("dd/one", b"").unwrap();
+    let mut s = session(fs);
+    assert_eq!(ok(&mut s, "ls 'a*'?"), "a*b\na*c\n");
+    assert_eq!(ok(&mut s, "ls 'd*'/o*"), "d*/one\n");
+    assert_eq!(
+        fails(&mut s, "ls d*/'o*'"),
+        "nfsclient: ls: d*/o*: wildcards are only supported in the last path component"
+    );
+}
+
+#[test]
+fn quoting_stops_wildcards_in_every_command_that_expands_them() {
+    let mut s = session(wildcard_names());
+    assert_eq!(ok(&mut s, "ls 'a*b'"), "a*b\n");
+    assert_eq!(ok(&mut s, "stat 'a*b'").matches("  File: ").count(), 1);
+    assert_eq!(ok(&mut s, "du 'a*b'"), "3\ta*b\n");
+    assert_eq!(ok(&mut s, "sum 'a*b'").lines().count(), 1);
+    assert_eq!(ok(&mut s, "get 'a*b' -"), "a*b");
+}
+
+#[test]
+fn get_and_put_of_a_quoted_wildcard_copy_only_that_name() {
+    let dir = scratch("quoted_wildcard");
+    let mut s = session(wildcard_names());
+    lcd(&mut s, &dir);
+    ok(&mut s, "get 'a*b'");
+    ok(&mut s, "get 'a*b' renamed");
+    let mut names: Vec<_> = fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["a*b", "renamed"]);
+
+    fs::write(dir.join("a3b"), b"other").unwrap();
+    let mut s = session(MemFs::new());
+    lcd(&mut s, &dir);
+    ok(&mut s, r"put a\*b");
+    assert_eq!(ok(&mut s, "ls"), "a*b\n");
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn lcd_changes_the_local_directory_and_reports_errors() {
     let dir = scratch("lcd");
@@ -1098,12 +1187,19 @@ fn names_with_spaces_and_quotes_complete_to_readable_words() {
 }
 
 #[test]
-fn names_the_line_parser_cannot_express_are_not_offered() {
+fn names_with_wildcards_are_not_offered_and_directories_stay_quoted() {
     let mut fs = MemFs::new();
     fs.add_file("a*b", b"x").unwrap();
     fs.add_file("plain", b"y").unwrap();
+    fs.add_dir("d*").unwrap();
+    fs.add_file("d*/file", b"z").unwrap();
     let s = session(fs);
     assert_eq!(complete(&s, "cat "), vec![pair("plain", "plain ")]);
+    assert_eq!(
+        complete(&s, r"cat d\*/f"),
+        vec![pair("file", r"d\*/file ")],
+        "completing a path keeps its quoting"
+    );
 }
 
 #[test]

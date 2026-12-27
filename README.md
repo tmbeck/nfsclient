@@ -184,7 +184,9 @@ normal AUTH_SYS request, only from a reserved source port.
 
 Paths starting with `/` are relative to the export root. Other paths are
 relative to the remote working directory. Use `"double"` or `'single'` quotes,
-or `\` to escape spaces. Separate several commands on one line with `;`.
+or `\` to escape spaces. Quoted or escaped, `*` and `?` stand for themselves:
+`rm 'a*b'` removes only the file named `a*b`. Separate several commands on one
+line with `;`.
 
 | Command                    | Description                                                            |
 |----------------------------|------------------------------------------------------------------------|

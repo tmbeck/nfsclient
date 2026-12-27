@@ -21,6 +21,7 @@ use nfsclient::{Error, Result};
 use super::complete::ShellHelper;
 use super::format;
 use super::interrupt;
+use super::line::{Word, glob_match};
 use super::remote::{DirCache, RemoteCtx, SharedFs, resolve_path};
 use crate::text::display_str;
 
@@ -368,24 +369,16 @@ impl Session {
         }
     }
 
-    /// Expands `*` and `?` in the final component into the matching names
-    /// (sorted). Patterns with no match are an error; names that are not valid
-    /// UTF-8 cannot be typed back in, so they are skipped.
-    pub(super) fn expand(&mut self, cmd: &str, pattern: &str) -> CmdResult<Vec<String>> {
-        if !super::line::is_pattern(pattern) {
+    /// Expands unquoted `*` and `?` in the final component into the matching
+    /// names (sorted). Patterns with no match are an error; names that are not
+    /// valid UTF-8 cannot be typed back in, so they are skipped.
+    pub(super) fn expand(&mut self, cmd: &str, pattern: &Word) -> CmdResult<Vec<String>> {
+        let Some((dir, glob)) = pattern
+            .split_pattern()
+            .map_err(|m| CmdFailure::new(cmd, Some(pattern), m))?
+        else {
             return Ok(vec![pattern.to_string()]);
-        }
-        let (dir, pat) = match pattern.rfind('/') {
-            Some(i) => (&pattern[..=i], &pattern[i + 1..]),
-            None => ("", pattern),
         };
-        if super::line::is_pattern(dir) {
-            return Err(CmdFailure::new(
-                cmd,
-                Some(pattern),
-                "wildcards are only supported in the last path component",
-            ));
-        }
         let stack = self.resolve(dir, true).ctx(cmd, pattern)?;
         let fh = last_node(&stack).fh.clone();
         let entries = self.fs.readdir(&fh).ctx(cmd, pattern)?;
@@ -395,7 +388,7 @@ impl Session {
             .into_iter()
             .filter(|e| is_plain_name(&e.name))
             .filter_map(|e| String::from_utf8(e.name).ok())
-            .filter(|n| super::line::glob_match(pat, n))
+            .filter(|n| glob_match(&glob, n))
             .collect();
         if names.is_empty() {
             return Err(CmdFailure::new(cmd, Some(pattern), "no match"));
@@ -440,7 +433,7 @@ impl Session {
     /// Runs one command. Output goes to `out`; progress and per-file summaries to `err`.
     pub fn execute(
         &mut self,
-        words: &[String],
+        words: &[Word],
         out: &mut dyn Write,
         err: &mut dyn Write,
     ) -> CmdResult<Flow> {
@@ -463,7 +456,7 @@ impl Session {
     fn dispatch(
         &mut self,
         cmd: &str,
-        args: &[String],
+        args: &[Word],
         out: &mut dyn Write,
         err: &mut dyn Write,
     ) -> CmdResult<Flow> {
@@ -501,7 +494,7 @@ impl Session {
 }
 
 /// Checks a parsed command's name before anything is sent to the server.
-pub fn check_command(words: &[String]) -> std::result::Result<(), String> {
+pub fn check_command(words: &[Word]) -> std::result::Result<(), String> {
     match words.first() {
         Some(c) if !COMMANDS.contains(&c.as_str()) => {
             Err(format!("unknown command '{c}' (try help)"))
@@ -535,10 +528,10 @@ mod tests {
 
     #[test]
     fn check_command_accepts_known_names_only() {
-        assert!(check_command(&["ls".to_string()]).is_ok());
-        assert!(check_command(&["dir".to_string()]).is_ok());
+        assert!(check_command(&["ls".into()]).is_ok());
+        assert!(check_command(&["dir".into()]).is_ok());
         assert_eq!(
-            check_command(&["frobnicate".to_string()]).unwrap_err(),
+            check_command(&["frobnicate".into()]).unwrap_err(),
             "unknown command 'frobnicate' (try help)"
         );
     }

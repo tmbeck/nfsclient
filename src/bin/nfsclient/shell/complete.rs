@@ -170,7 +170,8 @@ struct Item {
     is_dir: bool,
 }
 
-/// Whether a name can be typed back in and read by the line parser.
+/// Whether a name is offered: it can be typed back in and read by the line
+/// parser, and has no `*` or `?`.
 fn usable(name: &str, quote: Option<char>) -> bool {
     !name.contains(['*', '?'])
         && !name
@@ -193,7 +194,7 @@ fn escape(quote: Option<char>, text: &str) -> String {
             // Single quotes take everything literally; `usable` drops names with a quote.
             Some(_) => out.push(c),
             None => {
-                if matches!(c, ' ' | '\t' | '\n' | ';' | '\\' | '\'' | '"') {
+                if matches!(c, ' ' | '\t' | '\n' | ';' | '\\' | '\'' | '"' | '*' | '?') {
                     out.push('\\');
                 }
                 out.push(c);
@@ -428,7 +429,15 @@ mod tests {
     #[test]
     fn escaping_matches_the_line_parser() {
         use super::super::line::parse_script;
-        for name in ["a b", "x;y", "q'uote", "d\"q", "back\\slash", "plain"] {
+        for name in [
+            "a b",
+            "x;y",
+            "q'uote",
+            "d\"q",
+            "back\\slash",
+            "a*b?",
+            "plain",
+        ] {
             let line = format!("cat {}", escape(None, name));
             let cmds = parse_script(&line).unwrap();
             assert_eq!(cmds[0][1], name, "{line}");

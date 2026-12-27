@@ -129,7 +129,7 @@ pub fn run(g: &Globals, args: &ShellArgs) -> Result<(), CmdError> {
 }
 
 /// Runs parsed commands in order on the process's stdout and stderr.
-fn run_script(sess: &mut Session, cmds: &[Vec<String>]) -> Result<Flow, CmdError> {
+fn run_script(sess: &mut Session, cmds: &[Vec<line::Word>]) -> Result<Flow, CmdError> {
     let stdout = io::stdout();
     let stderr = io::stderr();
     let (mut out, mut err) = (stdout.lock(), stderr.lock());
@@ -140,7 +140,7 @@ fn run_script(sess: &mut Session, cmds: &[Vec<String>]) -> Result<Flow, CmdError
 /// is written to `err` and ends the run with status 1; an interrupt ends it with 130.
 fn run_script_to(
     sess: &mut Session,
-    cmds: &[Vec<String>],
+    cmds: &[Vec<line::Word>],
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<Flow, CmdError> {
