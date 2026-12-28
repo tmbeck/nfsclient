@@ -257,7 +257,7 @@ fn cat_streams_contents_and_refuses_directories() {
     assert_eq!(ok(&mut s, "cat b.txt"), "hello");
     assert_eq!(ok(&mut s, "cat ln"), "hello", "cat follows symlinks");
     assert_eq!(fails(&mut s, "cat a"), "nfsclient: cat: a: is a directory");
-    assert_eq!(fails(&mut s, "cat"), "nfsclient: cat: usage: cat path");
+    assert_eq!(fails(&mut s, "cat"), "nfsclient: cat: usage: cat path...");
 }
 
 #[test]
@@ -310,10 +310,494 @@ fn mv_renames_and_moves_into_directories() {
         fails(&mut s, "mv nope x"),
         "nfsclient: mv: nope: no such file or directory"
     );
+    assert_eq!(fails(&mut s, "mv a"), "nfsclient: mv: usage: mv src... dst");
+    for line in ["mv ln ln", "mv ln .", "mv a/../ln ."] {
+        assert!(fails(&mut s, line).ends_with(": source and destination are the same file"));
+    }
+    assert_eq!(ok(&mut s, "ls"), "a   ln\n", "it is still there");
+}
+
+/// Files 1.txt, 2.txt and 3.txt holding their number, a/1.txt holding "a1",
+/// and the empty directory d.
+fn numbered() -> MemFs {
+    let mut fs = MemFs::new();
+    for n in ["1", "2", "3"] {
+        fs.add_file(&format!("{n}.txt"), n.as_bytes()).unwrap();
+    }
+    fs.add_file("a/1.txt", b"a1").unwrap();
+    fs.add_dir("d").unwrap();
+    fs
+}
+
+#[test]
+fn mv_moves_several_sources_into_a_directory() {
+    let mut s = session(numbered());
+    ok(&mut s, "mv 1.txt 2.txt d");
+    assert_eq!(ok(&mut s, "ls; ls d"), "3.txt  a      d\n1.txt  2.txt\n");
+    ok(&mut s, "mv d/*.txt a/../3.txt a/");
+    assert_eq!(ok(&mut s, "ls d; ls a"), "1.txt  2.txt  3.txt\n");
     assert_eq!(
-        fails(&mut s, "mv a x y"),
-        "nfsclient: mv: usage: mv src dst"
+        ok(&mut s, "cat a/1.txt"),
+        "1",
+        "an existing file in the directory is replaced, as in sh"
     );
+}
+
+#[test]
+fn mv_of_several_sources_needs_an_existing_directory() {
+    let mut s = session(numbered());
+    let before = ok(&mut s, "ls; cat *.txt");
+    for (line, message) in [
+        (
+            "mv 1.txt 2.txt 3.txt",
+            "3.txt: several files need a directory as destination",
+        ),
+        ("mv 1.txt 2.txt new", "new: no such file or directory"),
+        (
+            "mv ?.txt 3.txt",
+            "3.txt: several files need a directory as destination",
+        ),
+        // One match is no different: the server's names must not decide
+        // whether 3.txt is replaced.
+        (
+            "mv 1* 3.txt",
+            "3.txt: several files need a directory as destination",
+        ),
+        ("mv 1.txt z* d", "z*: no match"),
+        ("mv *.txt", "usage: mv src... dst"),
+    ] {
+        assert_eq!(fails(&mut s, line), format!("nfsclient: mv: {message}"));
+        assert_eq!(ok(&mut s, "ls; cat *.txt"), before, "{line}: nothing moved");
+    }
+}
+
+#[test]
+fn mv_does_not_replace_a_file_it_has_just_moved() {
+    let mut s = session(numbered());
+    let r = run(&mut s, "mv 1.txt a/1.txt 2.txt d");
+    assert_eq!(
+        r.failure.unwrap(),
+        "nfsclient: mv: 1 item failed (listed above)"
+    );
+    assert!(
+        r.err.starts_with(
+            "nfsclient: mv: a/1.txt: not replacing the file of the same name that was just moved\n"
+        ),
+        "{}",
+        r.err
+    );
+    assert_eq!(ok(&mut s, "ls d; cat d/1.txt a/1.txt"), "1.txt  2.txt\n1a1");
+}
+
+#[test]
+fn mv_goes_on_after_a_source_that_cannot_be_moved() {
+    // `mv * d` also names d itself, which cannot move into itself.
+    let mut s = session(numbered());
+    let r = run(&mut s, "mkdir z; mv * d; pwd");
+    assert_eq!(
+        r.failure.unwrap(),
+        "nfsclient: mv: 1 item failed (listed above)"
+    );
+    assert_eq!(
+        r.err,
+        "nfsclient: mv: d: invalid argument\n\
+         nfsclient: mv: failed:\n  d: invalid argument\n"
+    );
+    assert_eq!(r.out, "", "the script stops after the failed mv");
+    assert_eq!(ok(&mut s, "ls"), "d\n");
+
+    // A file cannot replace a directory; the files on both sides of it move.
+    let mut s = session(numbered());
+    ok(&mut s, "mkdir d/2.txt");
+    assert!(
+        run(&mut s, "mv 1.txt 2.txt nope 3.txt d")
+            .failure
+            .unwrap()
+            .contains("2 items failed")
+    );
+    assert_eq!(ok(&mut s, "ls; cat d/1.txt d/3.txt"), "2.txt  a      d\n13");
+}
+
+#[test]
+fn ctrl_c_stops_mv_before_the_next_source() {
+    let mut s = session(numbered());
+    s.interrupt.store(true, Ordering::SeqCst);
+    assert_eq!(
+        fails(&mut s, "mv 1.txt 2.txt d"),
+        "nfsclient: mv: 1.txt: interrupted"
+    );
+    s.clear_interrupt();
+    assert_eq!(ok(&mut s, "ls d"), "");
+}
+
+#[test]
+fn cat_joins_several_files_and_goes_on_after_a_bad_one() {
+    let mut s = session(numbered());
+    assert_eq!(
+        ok(&mut s, "cat 3.txt a/1.txt 3.txt"),
+        "3a13",
+        "in the order given"
+    );
+    assert_eq!(ok(&mut s, "cat *.txt"), "123");
+    let r = run(&mut s, "cat 1.txt nope d 2.txt");
+    assert_eq!(r.out, "12");
+    assert!(
+        r.err.starts_with(
+            "nfsclient: cat: nope: no such file or directory\nnfsclient: cat: d: is a directory\n"
+        ),
+        "{}",
+        r.err
+    );
+    assert_eq!(
+        r.failure.unwrap(),
+        "nfsclient: cat: 2 items failed (listed above)"
+    );
+    let r = run(&mut s, "cat 1.txt z*");
+    assert_eq!(
+        (r.out.as_str(), r.failure.unwrap().as_str()),
+        ("", "nfsclient: cat: z*: no match")
+    );
+}
+
+#[test]
+fn ls_shows_files_first_and_then_each_directory() {
+    let mut s = session(numbered());
+    assert_eq!(
+        ok(&mut s, "ls d 2.txt a 1.txt"),
+        "1.txt  2.txt\n\na:\n1.txt\n\nd:\n"
+    );
+    assert_eq!(ok(&mut s, "ls d a"), "a:\n1.txt\n\nd:\n");
+    assert_eq!(
+        ok(&mut s, "ls *"),
+        "1.txt  2.txt  3.txt\n\na:\n1.txt\n\nd:\n"
+    );
+    assert_eq!(ok(&mut s, "ls -l 1.txt a").lines().count(), 4);
+    let r = run(&mut s, "ls nope d 1.txt");
+    assert_eq!(r.out, "1.txt\n\nd:\n");
+    assert!(
+        r.err
+            .starts_with("nfsclient: ls: nope: no such file or directory\n")
+    );
+    assert_eq!(
+        r.failure.unwrap(),
+        "nfsclient: ls: 1 item failed (listed above)"
+    );
+}
+
+#[test]
+fn rm_goes_on_after_a_path_it_cannot_remove() {
+    let mut s = session(numbered());
+    let r = run(&mut s, "rm 1.txt nope d 2.txt; pwd");
+    assert_eq!(
+        r.err,
+        "nfsclient: rm: nope: no such file or directory\n\
+         nfsclient: rm: d: is a directory\n\
+         nfsclient: rm: failed:\n  nope: no such file or directory\n  d: is a directory\n"
+    );
+    assert_eq!(
+        r.failure.unwrap(),
+        "nfsclient: rm: 2 items failed (listed above)"
+    );
+    assert_eq!(r.out, "", "a script stops after the failed rm");
+    assert_eq!(ok(&mut s, "ls"), "3.txt  a      d\n");
+    assert_eq!(
+        fails(&mut s, "rm nope"),
+        "nfsclient: rm: nope: no such file or directory",
+        "one path fails as before, without a summary"
+    );
+}
+
+#[test]
+fn rm_removes_only_what_was_named() {
+    // A wildcard without a match stops rm before it removes anything.
+    let mut s = session(numbered());
+    let before = ok(&mut s, "ls; ls a");
+    assert_eq!(
+        fails(&mut s, "rm -r 1.txt a z*"),
+        "nfsclient: rm: z*: no match"
+    );
+    assert_eq!(
+        fails(&mut s, "rm -x 1.txt"),
+        "nfsclient: rm: invalid option -- 'x'"
+    );
+    assert_eq!(ok(&mut s, "ls; ls a"), before);
+
+    // Without -r, `rm *` leaves directories and what is in them. A file called
+    // "-r" that the wildcard matches is a file, not the option.
+    ok(&mut s, "mv -- 1.txt -r");
+    assert!(
+        run(&mut s, "rm *")
+            .failure
+            .unwrap()
+            .contains("2 items failed")
+    );
+    assert_eq!(ok(&mut s, "ls; cat a/1.txt"), "a  d\na1");
+
+    // The current directory and those above it stay, the others go.
+    let mut s = session(numbered());
+    ok(&mut s, "mkdir a/in; cd a/in");
+    let r = run(&mut s, "rm -r /d /a /a/in /3.txt");
+    assert_eq!(
+        r.err
+            .matches("refusing to remove the current directory")
+            .count(),
+        4,
+        "two paths, each reported and then listed: {}",
+        r.err
+    );
+    assert_eq!(ok(&mut s, "ls /; cat /a/1.txt"), "1.txt  2.txt  a\na1");
+}
+
+/// A stderr that presses Ctrl-C when the first message is written.
+struct CtrlC(Arc<AtomicBool>);
+
+impl Write for CtrlC {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.store(true, Ordering::SeqCst);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn ctrl_c_stops_rm_before_the_next_path() {
+    let mut s = session(numbered());
+    let words = &parse_script("rm 1.txt nope 2.txt 3.txt").unwrap()[0];
+    let mut err = CtrlC(s.interrupt.clone());
+    let failure = s.execute(words, &mut Vec::new(), &mut err).unwrap_err();
+    assert!(failure.is_interrupted());
+    s.clear_interrupt();
+    assert_eq!(ok(&mut s, "ls"), "2.txt  3.txt  a      d\n");
+}
+
+#[test]
+fn every_command_with_several_paths_goes_on_after_a_bad_one() {
+    for (line, check, want) in [
+        ("stat nope 1.txt", "pwd", "/export\n"),
+        ("sum nope 1.txt", "pwd", "/export\n"),
+        ("sum ? 1.txt", "pwd", "/export\n"),
+        ("du nope 1.txt", "pwd", "/export\n"),
+        ("cat nope 1.txt", "pwd", "/export\n"),
+        ("ls nope 1.txt", "pwd", "/export\n"),
+        ("chmod 600 nope 1.txt", "ls -l 1.txt", "-rw-------"),
+        ("chown 7 nope 1.txt", "ls -l 1.txt", "-rw-r--r-- 1 7 "),
+        ("mkdir nope/x 1.txt new", "ls -l", "new\n"),
+        ("rmdir a nope d", "ls", "1.txt  2.txt  3.txt  a\n"),
+        ("rm nope 1.txt", "ls", "2.txt  3.txt  a      d\n"),
+        ("mv nope 1.txt d", "ls d", "1.txt\n"),
+    ] {
+        let mut s = session(numbered());
+        let r = run(&mut s, line);
+        let cmd = line.split(' ').next().unwrap();
+        let failure = r.failure.expect(line);
+        assert!(
+            failure.starts_with(&format!("nfsclient: {cmd}: "))
+                && failure.ends_with(" failed (listed above)"),
+            "{line}: {failure}"
+        );
+        if check == "pwd" {
+            assert!(r.out.contains('1'), "{line} prints 1.txt: {}", r.out);
+        }
+        assert!(ok(&mut s, check).contains(want), "{line}");
+        // A pattern without a match stops the command before it starts.
+        if cmd != "mkdir" {
+            let mut s = session(numbered());
+            let before = ok(&mut s, "ls -l; ls -l a; ls -l d");
+            let r = run(
+                &mut s,
+                &line.replacen("nope", "1.txt z*", 1).replace("?", "z*"),
+            );
+            assert!(r.failure.unwrap().ends_with("z*: no match"), "{line}");
+            assert_eq!(r.out, "", "{line}");
+            assert_eq!(ok(&mut s, "ls -l; ls -l a; ls -l d"), before, "{line}");
+        }
+    }
+}
+
+#[test]
+fn two_dashes_end_the_options_of_every_command_that_takes_paths() {
+    let dir = scratch("dashes");
+    let mut s = session(MemFs::new());
+    lcd(&mut s, &dir);
+    ok(
+        &mut s,
+        "mkdir -- -d; mkdir -- -d/e; ls -- -d; stat -- -d; du -- -d; df -- -d",
+    );
+    ok(&mut s, "chmod -- 700 -d; chown -- 7 -d; chmod 700 -- -d");
+    assert!(ok(&mut s, "ls -l").starts_with("drwx------ 2 7 "));
+    ok(&mut s, "cd -- -d; cd /; rmdir -- -d/e");
+    fs::create_dir(dir.join("-l")).unwrap();
+    fs::write(dir.join("-l/-f"), b"x").unwrap();
+    ok(
+        &mut s,
+        "lcd -- -l; put -- -f; cat -- -f; sum -- -f; get -- -f -g",
+    );
+    assert_eq!(fs::read(dir.join("-l/-g")).unwrap(), b"x");
+    ok(
+        &mut s,
+        "mv -- -f -d; ln -- -d/-f -h; rm -- -h -d/-f; rmdir -- -d",
+    );
+    assert_eq!(ok(&mut s, "ls"), "", "nothing called -- was made");
+    for cmd in [
+        "cd", "lcd", "stat", "mkdir", "rmdir", "chmod", "chown", "df", "mv", "cat",
+    ] {
+        assert_eq!(
+            fails(&mut s, &format!("{cmd} -z x y")),
+            format!("nfsclient: {cmd}: invalid option -- 'z'")
+        );
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_destination_with_a_trailing_slash_must_be_a_directory() {
+    let dir = scratch("slash");
+    fs::write(dir.join("up"), b"up").unwrap();
+    fs::create_dir(dir.join("tree")).unwrap();
+    let mut s = session(numbered());
+    lcd(&mut s, &dir);
+    let before = ok(&mut s, "ls; cat *.txt");
+    for cmd in ["mv 1.txt", "ln 1.txt", "ln -s 1.txt", "put up"] {
+        let name = cmd.split(' ').next().unwrap();
+        for (dst, why) in [
+            ("missing/", "no such file or directory"),
+            ("2.txt/", "not a directory"),
+        ] {
+            assert_eq!(
+                fails(&mut s, &format!("{cmd} {dst}")),
+                format!("nfsclient: {name}: {dst}: {why}")
+            );
+        }
+    }
+    assert_eq!(
+        fails(&mut s, "mv nope missing/"),
+        "nfsclient: mv: nope: no such file or directory"
+    );
+    assert_eq!(ok(&mut s, "ls; cat *.txt"), before, "nothing changed");
+    ok(
+        &mut s,
+        "mv 1.txt d/; put up d/; ln 2.txt d/; mv a new/; put -r tree up/",
+    );
+    assert_eq!(
+        ok(&mut s, "ls; ls d; ls new"),
+        "2.txt  3.txt  d      new    up\n1.txt  2.txt  up\n1.txt\n",
+        "a directory can take the name"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn get_does_not_replace_a_file_it_has_just_copied() {
+    let dir = scratch("get_same_name");
+    let mut mem = numbered();
+    mem.add_file("x/a/only_x", b"x").unwrap();
+    mem.add_file("x/a/1.txt", b"xa1").unwrap();
+    let mut s = session(mem);
+    lcd(&mut s, &dir);
+    let same = "not replacing the file of the same name that was just copied";
+    let read = |p: &str| fs::read_to_string(dir.join(p)).unwrap();
+    fs::write(dir.join("1.txt"), b"old").unwrap();
+    for flags in ["", "-c -V"] {
+        fs::remove_file(dir.join("1.txt")).unwrap();
+        assert_eq!(
+            fails(&mut s, &format!("get {flags} 1.txt a/1.txt 2.txt .")),
+            format!("nfsclient: get: a/1.txt: {same}")
+        );
+        assert_eq!(read("1.txt"), "1", "{flags}");
+        assert!(!dir.join("2.txt").exists(), "get stops there without -k");
+        assert!(!dir.join("1.txt.nfsc-part").exists());
+    }
+    let r = run(&mut s, "get -k a/1.txt 1.txt 2.txt .");
+    assert_eq!(
+        r.failure.unwrap(),
+        "nfsclient: get: 1 item failed (listed above)"
+    );
+    assert_eq!(
+        (read("1.txt"), read("2.txt")),
+        ("a1".into(), "2".into()),
+        "a file from before the command is replaced, one from it is not"
+    );
+    assert!(
+        run(&mut s, "get -n 1.txt a/1.txt .").failure.is_none(),
+        "-n skips both"
+    );
+    ok(&mut s, "get 1.txt .; get a/1.txt .");
+    assert_eq!(read("1.txt"), "a1", "each command starts afresh");
+
+    // Trees of the same name are merged, but no file is lost.
+    let r = run(&mut s, "get -r -k a x/a .");
+    assert!(r.failure.is_some() && r.err.contains(same), "{}", r.err);
+    assert_eq!(
+        (read("a/1.txt"), read("a/only_x")),
+        ("a1".into(), "x".into())
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn put_does_not_replace_a_file_it_has_just_copied() {
+    let dir = scratch("put_same_name");
+    for (path, data) in [
+        ("f", "1"),
+        ("a/f", "2"),
+        ("g", "3"),
+        ("b/a/f", "4"),
+        ("b/a/h", "5"),
+    ] {
+        let path = dir.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, data).unwrap();
+    }
+    let same = "not replacing the file of the same name that was just copied";
+    let mut s = session(numbered());
+    lcd(&mut s, &dir);
+    assert_eq!(
+        fails(&mut s, "put f a/f g d"),
+        format!("nfsclient: put: a/f: {same}")
+    );
+    assert_eq!(ok(&mut s, "ls d; cat d/f"), "f\n1");
+    assert!(run(&mut s, "put -k a/f f g d").failure.is_some());
+    assert_eq!(ok(&mut s, "ls d; cat d/f d/g"), "f  g\n23");
+    let r = run(&mut s, "put -r -k a b/a d");
+    assert!(r.failure.is_some() && r.err.contains(same), "{}", r.err);
+    assert_eq!(ok(&mut s, "cat d/a/f d/a/h"), "25");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn long_options_work_like_their_letters() {
+    for (short, long) in [
+        ("ls -l", "ls --long"),
+        ("dir -l a", "dir --long a"),
+        ("du -s -h", "du --summarize --human-readable"),
+        ("sum -a sha512 1.txt", "sum --algorithm sha512 1.txt"),
+        ("ln -s 1.txt l; ls -l l", "ln --symbolic 1.txt l; ls -l l"),
+        ("rm -r a; ls", "rm --recursive a; ls"),
+    ] {
+        let mut fs = numbered();
+        fs.clock = NOW;
+        let a = ok(&mut session(fs), short);
+        let mut fs = numbered();
+        fs.clock = NOW;
+        assert_eq!(ok(&mut session(fs), long), a, "{long}");
+    }
+    let mut s = session(numbered());
+    for (line, option) in [
+        ("rm --force 1.txt", "unrecognized option '--force'"),
+        (
+            "mv --no-clobber 1.txt d",
+            "unrecognized option '--no-clobber'",
+        ),
+        ("mv -n 1.txt 2.txt d", "invalid option -- 'n'"),
+        ("cat -n 1.txt", "invalid option -- 'n'"),
+    ] {
+        let cmd = line.split(' ').next().unwrap();
+        assert_eq!(fails(&mut s, line), format!("nfsclient: {cmd}: {option}"));
+    }
+    ok(&mut s, "mv -- 1.txt -n; mv -- -n 2.txt d");
+    assert_eq!(ok(&mut s, "cat -- d/-n d/2.txt; rm -- d/-n"), "12");
 }
 
 #[test]
@@ -382,7 +866,7 @@ fn df_reports_space_in_human_units() {
 fn help_lists_the_commands_and_exit_ends_the_script() {
     let mut s = session(fixture());
     let help = ok(&mut s, "help");
-    assert!(help.contains("ls [-l] [path]") && help.contains("chown uid[:gid] path.."));
+    assert!(help.contains("ls [-l] [path..]") && help.contains("chown uid[:gid] path.."));
     assert!(help.contains("help <cmd>"), "{help}");
     let get = ok(&mut s, "help get");
     assert!(
@@ -422,7 +906,7 @@ fn globs_expand_the_final_component_and_skip_dotfiles() {
     fs.add_file("y.tmp", b"y").unwrap();
     fs.add_file(".dot.tmp", b"d").unwrap();
     let mut s = session(fs);
-    assert_eq!(ok(&mut s, "ls *.tmp"), "x.tmp\ny.tmp\n");
+    assert_eq!(ok(&mut s, "ls *.tmp"), "x.tmp  y.tmp\n");
     assert_eq!(ok(&mut s, "ls .*.tmp"), ".dot.tmp\n");
     assert_eq!(ok(&mut s, "ls a/*.txt"), "a/inner.txt\n");
     assert_eq!(ok(&mut s, "ls ?.txt"), "b.txt\n");
@@ -515,7 +999,7 @@ fn quoted_and_unquoted_wildcards_mix_in_one_word() {
     fs.add_dir("dd").unwrap();
     fs.add_file("dd/one", b"").unwrap();
     let mut s = session(fs);
-    assert_eq!(ok(&mut s, "ls 'a*'?"), "a*b\na*c\n");
+    assert_eq!(ok(&mut s, "ls 'a*'?"), "a*b  a*c\n");
     assert_eq!(ok(&mut s, "ls 'd*'/o*"), "d*/one\n");
     assert_eq!(
         fails(&mut s, "ls d*/'o*'"),
@@ -616,9 +1100,9 @@ fn an_unquoted_wildcard_without_a_match_fails_alike_in_every_command() {
 }
 
 #[test]
-fn mkdir_mv_and_ln_take_names_as_typed() {
+fn mkdir_ln_and_the_destination_of_mv_take_names_as_typed() {
     let mut s = session(wildcard_names());
-    ok(&mut s, "mkdir n*; mv a*b m*; ln wx l?");
+    ok(&mut s, "mkdir n*; mv 'a*b' m*; ln wx l?");
     assert_eq!(
         ok(&mut s, "ls"),
         "a1b  a2b  l?   m*   n*   w?   wx\n",
@@ -1332,10 +1816,24 @@ fn completion_listings_refresh_after_a_modifying_command() {
 #[test]
 fn flags_complete_after_a_dash() {
     let s = session(fixture());
-    assert_eq!(complete(&s, "ls -"), vec![pair("-l", "-l ")]);
     assert_eq!(
-        complete(&s, "get -"),
-        vec![
+        complete(&s, "ls -"),
+        vec![pair("--long", "--long"), pair("-l", "-l")]
+    );
+    assert_eq!(
+        complete(&s, "put --"),
+        [
+            "--continue",
+            "--keep-going",
+            "--no-clobber",
+            "--recursive",
+            "--verify"
+        ]
+        .map(|o| pair(o, o))
+    );
+    assert_eq!(
+        complete(&s, "get -")[6..],
+        [
             pair("-V", "-V"),
             pair("-c", "-c"),
             pair("-k", "-k"),
@@ -1344,12 +1842,16 @@ fn flags_complete_after_a_dash() {
             pair("-r", "-r")
         ]
     );
-    assert_eq!(complete(&s, "rm -"), vec![pair("-r", "-r ")]);
     assert_eq!(
-        complete(&s, "du -"),
-        vec![pair("-h", "-h"), pair("-s", "-s")]
+        complete(&s, "rm -"),
+        vec![pair("--recursive", "--recursive"), pair("-r", "-r")]
     );
-    assert_eq!(complete(&s, "ln -"), vec![pair("-s", "-s ")]);
+    assert_eq!(
+        complete(&s, "rm --r"),
+        vec![pair("--recursive", "--recursive ")]
+    );
+    assert_eq!(complete(&s, "mv b.txt ln a"), vec![pair("a/", "a/")]);
+    assert_eq!(complete(&s, "cat ln b"), vec![pair("b.txt", "b.txt ")]);
 }
 
 #[test]
@@ -2327,6 +2829,33 @@ fn a_closed_stdout_pipe_ends_cat_and_get_quietly() {
             "{line}: nothing printed"
         );
     }
+}
+
+/// A stdout on a full disk.
+struct FullDisk;
+
+impl Write for FullDisk {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::ErrorKind::StorageFull.into())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn cat_stops_when_its_output_cannot_be_written() {
+    let mut s = session(numbered());
+    let words = &parse_script("cat 1.txt 2.txt").unwrap()[0];
+    let mut err = Vec::new();
+    let failure = s.execute(words, &mut FullDisk, &mut err).unwrap_err();
+    assert!(
+        failure
+            .to_string()
+            .starts_with("nfsclient: cat: write failed: "),
+        "{failure}"
+    );
+    assert!(err.is_empty(), "the second file is not tried");
 }
 
 // ---- Integrity, multi-argument transfers, rm -r, du -------------------------

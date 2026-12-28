@@ -34,11 +34,12 @@
 //! like `cp`, minus the process umask; `get -p` keeps the server's bits.
 //! `put` sends the local mode bits as they are (like `scp`).
 
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs::{self, File, Metadata};
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -192,6 +193,75 @@ fn fail_summary(cmd: &str, failures: &[String], err: &mut dyn Write) -> CmdResul
             if n == 1 { "item" } else { "items" }
         ),
     ))
+}
+
+/// The paths a command could not handle. With several paths, a failure on one
+/// is reported and the others still get their turn, as POSIX asks; the command
+/// then fails at the end. `get` and `put` do this with `-k`.
+pub(super) struct Failures {
+    cmd: &'static str,
+    several: bool,
+    list: Vec<String>,
+}
+
+impl Failures {
+    pub(super) fn new(cmd: &'static str, paths: usize) -> Self {
+        Failures {
+            cmd,
+            several: paths > 1,
+            list: Vec::new(),
+        }
+    }
+
+    /// Reports `f` and lets the command go on. Hands `f` back when it was the
+    /// only path, or when the cause is not the path (Ctrl-C, stdout gone).
+    pub(super) fn add(&mut self, f: CmdFailure, err: &mut dyn Write) -> CmdResult<()> {
+        if !self.several || !f.is_about_a_path() {
+            return Err(f);
+        }
+        writeln!(err, "{f}").map_err(|e| io_fail(self.cmd, e))?;
+        self.list.push(failure_text(self.cmd, &f));
+        Ok(())
+    }
+
+    /// Fails the command if any path failed.
+    pub(super) fn finish(self, err: &mut dyn Write) -> CmdResult<()> {
+        fail_summary(self.cmd, &self.list, err)
+    }
+}
+
+/// A file that a `get` or `put` wrote. A local one is known by device and
+/// inode, so two spellings of a name are one file where the file system says so.
+#[derive(Debug, PartialEq, Eq, Hash)]
+enum Target {
+    Local(u64, u64),
+    Remote(FileHandle, Vec<u8>),
+}
+
+/// The files that one `get` or `put` has written, and from which of its
+/// sources. As with GNU cp, a later source does not replace them: of `a/f` and
+/// `b/f`, one would be lost without a word. Within one source, a name that a
+/// server lists twice is only copied twice.
+#[derive(Debug, Default)]
+pub(super) struct Copied {
+    source: usize,
+    by: HashMap<Target, usize>,
+}
+
+impl Copied {
+    /// Fails if an earlier source wrote `target`.
+    fn check(&self, target: &Target) -> Result<()> {
+        match self.by.get(target) {
+            Some(&source) if source != self.source => Err(Error::Invalid(
+                "not replacing the file of the same name that was just copied".into(),
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    fn add(&mut self, target: Target) {
+        self.by.insert(target, self.source);
+    }
 }
 
 /// Reads `file` from offset 0 up to `len` bytes into `hasher`.
@@ -389,31 +459,6 @@ struct GetPlan {
     opts: GetOpts,
 }
 
-/// Rewrites the long options get accepts into their letters.
-fn long_options(args: &[Word]) -> Vec<Word> {
-    let mut done = false;
-    args.iter()
-        .map(|a| {
-            if done {
-                return a.clone();
-            }
-            match a.as_str() {
-                "--" => {
-                    done = true;
-                    a.clone()
-                }
-                "--keep-going" => "-k".into(),
-                "--verify" => "-V".into(),
-                "--no-clobber" => "-n".into(),
-                "--continue" => "-c".into(),
-                "--recursive" => "-r".into(),
-                "--preserve" => "-p".into(),
-                _ => a.clone(),
-            }
-        })
-        .collect()
-}
-
 impl Session {
     pub(super) fn cmd_get(
         &mut self,
@@ -422,8 +467,7 @@ impl Session {
         err: &mut dyn Write,
     ) -> CmdResult<()> {
         const CMD: &str = "get";
-        let args = long_options(args);
-        let flags = parse_args(&args, "rcnkpV").map_err(|m| usage(CMD, m))?;
+        let flags = parse_args(CMD, args).map_err(|m| usage(CMD, m))?;
         let opts = GetOpts {
             resume: flags.has('c'),
             no_clobber: flags.has('n'),
@@ -488,7 +532,9 @@ impl Session {
             recursive,
             opts,
         };
+        self.copied = Copied::default();
         for src in &sources {
+            self.copied.source += 1;
             match self.get_source(&plan, src, out, err, &mut failures) {
                 Ok(()) => {}
                 Err(f) if opts.keep_going && !f.is_interrupted() && !f.is_pipe_closed() => {
@@ -606,8 +652,7 @@ impl Session {
 
     pub(super) fn cmd_put(&mut self, args: &[Word], err: &mut dyn Write) -> CmdResult<()> {
         const CMD: &str = "put";
-        let args = long_options(args);
-        let flags = parse_args(&args, "rcnkV").map_err(|m| usage(CMD, m))?;
+        let flags = parse_args(CMD, args).map_err(|m| usage(CMD, m))?;
         let opts = PutOpts {
             recursive: flags.has('r'),
             resume: flags.has('c'),
@@ -646,7 +691,9 @@ impl Session {
                 "several files need a remote directory as destination",
             ));
         }
+        self.copied = Copied::default();
         for src in &sources {
+            self.copied.source += 1;
             match self.put_source(src, remote, opts, err, &mut failures) {
                 Ok(()) => {}
                 Err(f) if opts.keep_going && !f.is_interrupted() => {
@@ -704,7 +751,9 @@ impl Session {
             ));
         }
         let dst = remote.unwrap_or(base);
-        let (dir, name) = self.destination(dst, local).ctx(CMD, local)?;
+        let (dir, name) = self
+            .destination(dst, local, meta.is_dir())
+            .ctx(CMD, remote.unwrap_or(local))?;
         if meta.is_dir() {
             if !opts.recursive {
                 return Err(CmdFailure::new(CMD, Some(local), "is a directory (use -r)"));
@@ -790,25 +839,11 @@ impl Session {
         if paths.is_empty() {
             return Err(usage(CMD, USAGE));
         }
-        let mut failures = Vec::new();
-        for arg in &paths {
-            let result = self.expand(CMD, arg).and_then(|found| {
-                for path in found {
-                    let hex = self.sum_one(&path, algo)?;
-                    writeln!(out, "{hex}  {}", display_str(&path)).map_err(|e| io_fail(CMD, e))?;
-                }
-                Ok(())
-            });
-            match result {
-                Ok(()) => {}
-                Err(f) if !f.is_interrupted() && !f.is_pipe_closed() => {
-                    writeln!(err, "{f}").map_err(|e| io_fail(CMD, e))?;
-                    failures.push(failure_text(CMD, &f));
-                }
-                Err(f) => return Err(f),
-            }
-        }
-        fail_summary(CMD, &failures, err)
+        let paths = self.expand_all(CMD, &paths)?;
+        self.each_path(CMD, &paths, err, |sh, path, _| {
+            let hex = sh.sum_one(path, algo)?;
+            writeln!(out, "{hex}  {}", display_str(path)).map_err(|e| io_fail(CMD, e))
+        })
     }
 
     fn sum_one(&mut self, path: &str, algo: Algo) -> CmdResult<String> {
@@ -853,24 +888,22 @@ impl Session {
         fh: &FileHandle,
         out: &mut dyn Write,
     ) -> CmdResult<u64> {
-        let mut closed = false;
+        let mut write_error = None;
         let result = self.download(fh, 0, None, &mut |chunk: &[u8]| -> Result<()> {
             out.write_all(chunk).map_err(|e| {
-                closed |= e.kind() == ErrorKind::BrokenPipe;
-                local_err(e)
+                let stop = Error::Invalid(io_text(&e));
+                write_error = Some(e);
+                stop
             })
         });
-        let flushed = if result.is_ok() { out.flush() } else { Ok(()) };
-        if closed
-            || flushed
-                .as_ref()
-                .is_err_and(|e| e.kind() == ErrorKind::BrokenPipe)
-        {
-            return Err(CmdFailure::pipe_closed(cmd));
+        if result.is_ok() {
+            write_error = out.flush().err();
         }
-        let n = result.ctx(cmd, path)?;
-        flushed.map_err(|e| io_fail(cmd, e))?;
-        Ok(n)
+        match write_error {
+            Some(e) if e.kind() == ErrorKind::BrokenPipe => Err(CmdFailure::pipe_closed(cmd)),
+            Some(e) => Err(io_fail(cmd, e)),
+            None => result.ctx(cmd, path),
+        }
     }
 
     /// Downloads one file to `path` through `path.nfsc-part` (see the module
@@ -921,6 +954,9 @@ impl Session {
                 "{} is not a regular file",
                 display_path(&dest)
             )));
+        }
+        if let Some(m) = &dest_meta {
+            self.copied.check(&Target::Local(m.dev(), m.ino()))?;
         }
         let part = part_path(&dest)?;
         // `get -c` on a partial file from before .nfsc-part existed (or one
@@ -1005,6 +1041,9 @@ impl Session {
             if !in_tree {
                 sync_parent(&dest);
             }
+        }
+        if let Ok(m) = fs::symlink_metadata(&dest) {
+            self.copied.add(Target::Local(m.dev(), m.ino()));
         }
         let verified = verified
             .map(|hex| format!(", verified {} {hex}", Algo::Sha256.name()))
@@ -1508,6 +1547,8 @@ impl Session {
                 }
             }
         }
+        let target_file = Target::Remote(dir.clone(), name.to_vec());
+        self.copied.check(&target_file)?;
         let mut part_name = name.to_vec();
         part_name.extend_from_slice(PART_SUFFIX.as_bytes());
         let part_label = display_name(&part_name);
@@ -1622,6 +1663,7 @@ impl Session {
                 "cannot rename {part_label} to {label} on the server: {e}"
             )));
         }
+        self.copied.add(target_file);
         let verified = verified
             .map(|hex| format!(", verified {} {hex}", Algo::Sha256.name()))
             .unwrap_or_default();
@@ -1872,12 +1914,6 @@ mod tests {
             part_path(Path::new("/d/x.img")).unwrap(),
             Path::new("/d/x.img.nfsc-part")
         );
-    }
-
-    #[test]
-    fn long_options_map_to_letters() {
-        let args = ["--keep-going", "x", "--", "--no-clobber"].map(Word::from);
-        assert_eq!(long_options(&args), ["-k", "x", "--", "--no-clobber"]);
     }
 
     #[test]

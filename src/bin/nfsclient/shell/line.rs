@@ -174,6 +174,34 @@ fn end_word(words: &mut Vec<Word>, word: &mut Option<Word>) {
     }
 }
 
+/// The options `cmd` accepts: the letter and the long name of each. Only the
+/// `-a` of `sum` takes a value, so `sum` reads its arguments itself.
+pub fn options(cmd: &str) -> &'static [(char, &'static str)] {
+    match cmd {
+        "ls" | "dir" => &[('l', "long")],
+        "get" => &[
+            ('r', "recursive"),
+            ('c', "continue"),
+            ('k', "keep-going"),
+            ('n', "no-clobber"),
+            ('p', "preserve"),
+            ('V', "verify"),
+        ],
+        "put" => &[
+            ('r', "recursive"),
+            ('c', "continue"),
+            ('k', "keep-going"),
+            ('n', "no-clobber"),
+            ('V', "verify"),
+        ],
+        "sum" => &[('a', "algorithm")],
+        "rm" => &[('r', "recursive")],
+        "ln" => &[('s', "symbolic")],
+        "du" => &[('s', "summarize"), ('h', "human-readable")],
+        _ => &[],
+    }
+}
+
 /// Arguments of one command after option parsing.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Args {
@@ -187,9 +215,10 @@ impl Args {
     }
 }
 
-/// Parses `-abc` option clusters, where each letter must be in `allowed`.
-/// `--` ends options; a lone `-` is a positional argument.
-pub fn parse_args(words: &[Word], allowed: &str) -> Result<Args, String> {
+/// Parses the arguments of `cmd`: `-abc` option clusters and `--long` names, as
+/// listed by [`options`]. `--` ends options; a lone `-` is a positional argument.
+pub fn parse_args(cmd: &str, words: &[Word]) -> Result<Args, String> {
+    let allowed = options(cmd);
     let mut args = Args::default();
     let mut options_done = false;
     for w in words {
@@ -197,9 +226,14 @@ pub fn parse_args(words: &[Word], allowed: &str) -> Result<Args, String> {
             args.positional.push(w.clone());
         } else if w == "--" {
             options_done = true;
+        } else if let Some(name) = w.strip_prefix("--") {
+            let Some((letter, _)) = allowed.iter().find(|(_, long)| *long == name) else {
+                return Err(format!("unrecognized option '{w}'"));
+            };
+            args.flags.push(*letter);
         } else {
             for ch in w[1..].chars() {
-                if !allowed.contains(ch) {
+                if !allowed.iter().any(|(letter, _)| *letter == ch) {
                     return Err(format!("invalid option -- '{ch}'"));
                 }
                 args.flags.push(ch);
@@ -298,12 +332,42 @@ mod tests {
 
     #[test]
     fn option_clusters_and_positionals() {
-        let w = ["-lr", "--", "-odd", "-"].map(Word::from);
-        let a = parse_args(&w, "lr").unwrap();
-        assert!(a.has('l') && a.has('r') && !a.has('x'));
+        let w = ["-sh", "--", "-odd", "-"].map(Word::from);
+        let a = parse_args("du", &w).unwrap();
+        assert!(a.has('s') && a.has('h') && !a.has('x'));
         assert_eq!(a.positional, vec!["-odd", "-"]);
         let bad = [Word::from("-x")];
-        assert_eq!(parse_args(&bad, "lr").unwrap_err(), "invalid option -- 'x'");
+        assert_eq!(parse_args("du", &bad).unwrap_err(), "invalid option -- 'x'");
+    }
+
+    #[test]
+    fn long_options_are_the_same_as_their_letters() {
+        for cmd in ["ls", "dir", "get", "put", "rm", "ln", "du"] {
+            assert!(!options(cmd).is_empty(), "{cmd}");
+            for (letter, long) in options(cmd) {
+                let w = [format!("--{long}").as_str(), "x"].map(Word::from);
+                let a = parse_args(cmd, &w).unwrap();
+                assert!(a.has(*letter), "{cmd} --{long}");
+                assert_eq!(a.positional, vec!["x"], "{cmd} --{long}");
+            }
+        }
+        let after = ["x", "--", "--recursive"].map(Word::from);
+        let a = parse_args("rm", &after).unwrap();
+        assert!(!a.has('r'), "an option after -- is a name");
+        assert_eq!(a.positional, vec!["x", "--recursive"]);
+        for (cmd, bad) in [
+            ("rm", "--preserve"),
+            ("put", "--preserve"),
+            ("rm", "--recursive=yes"),
+            ("rm", "--rec"),
+            ("cat", "--long"),
+        ] {
+            assert_eq!(
+                parse_args(cmd, &[bad.into()]).unwrap_err(),
+                format!("unrecognized option '{bad}'"),
+                "{cmd}"
+            );
+        }
     }
 
     #[test]

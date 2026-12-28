@@ -18,15 +18,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The `NFSC_*` environment variables and the `.nfsc-part` suffix of partial
   transfers keep their names, so existing settings and resumable files work.
 
+- Shell: `mv`, `cat` and `ls` take several paths, so `mv *.txt dir` works.
+  - `mv` needs an existing directory as the last argument when there are several
+    sources or a wildcard. As with GNU `mv`, two sources of the same name do not
+    replace each other, and moving a file onto itself is an error.
+  - `ls` shows files first, in one listing, and then each directory. `ls *.txt`
+    now prints columns instead of one name per line.
+  - `mv` and `cat` now read options: a name that starts with `-` needs `--`
+    before it.
+- Shell: every option has a long form, in every command that has options:
+  `ls --long`, `rm --recursive`, `ln --symbolic`,
+  `du --summarize --human-readable`. Tab completes them. An unknown one is
+  reported by name.
+- Shell: a command with several paths goes on after one that fails, and fails at
+  the end, as POSIX asks. This is new for `rm`, `rmdir`, `mkdir`, `stat`,
+  `chmod`, `chown` and `du`, and for the matches of one wildcard in `sum`. `get`
+  and `put` still need `-k`. A wildcard without a match stops the command
+  before it does anything; before, `rm a z*` removed `a` first.
+- Shell: every command that takes paths reads `--` as the end of the options and
+  rejects options it does not know. Before, `mkdir -- x` made a directory
+  called `--`.
+
 ### Fixed
 
+- Shell: `get a/f b/f dir` and `put a/f b/f dir` no longer replace the first
+  file with the second. The second is an error, also inside trees with `-r`.
+- Shell: `mv`, `put` and `ln` fail if the destination ends in `/` and is not a
+  directory. Before, `mv f missing/` renamed `f` to `missing`. A directory can
+  still be moved to a new name written that way.
+- README: the rows for `get` and `put` list all their options.
+- README: the command table lists `sum`, `du` and `rm -r`.
 - Shell: quoting or escaping `*` and `?` now keeps them from being wildcards, as
   in sh. Before, `rm 'a*b'` removed every file that matched `a*b`, not only the
   file with that name. A line that quotes a wildcard and expects matches needs
   the wildcard outside the quotes: `"my photos/"*.jpg`.
 - Shell: `cat`, `chmod`, `chown`, `rmdir`, `cd`, `lcd` and `df` now expand
   unquoted `*` and `?`, as `ls`, `stat`, `rm`, `get`, `put`, `sum` and `du`
-  already did. `mkdir`, `mv`, `ln` and destinations take names as typed.
+  already did, and so do the sources of `mv`. `mkdir`, `ln` and destinations
+  take names as typed.
 - Shell: Tab completion offers names that contain `*` or `?`, escaped.
 
 ## [1.3.2] - 2026-12-07
