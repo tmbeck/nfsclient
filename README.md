@@ -186,9 +186,19 @@ Paths starting with `/` are relative to the export root. Other paths are
 relative to the remote working directory. Use `"double"` or `'single'` quotes,
 or `\` to escape spaces. Separate several commands on one line with `;`.
 
+Wildcards follow the usual shell rules, in the last component of a path:
+
+- `*` matches any run of characters and `?` matches one. A name that starts with
+  a dot needs a pattern that starts with a dot.
+- Quoted or escaped, they stand for themselves: `rm 'a*b'` removes only the file
+  named `a*b`, while `rm "my photos/"*.jpg` matches names.
+- A pattern that matches nothing is an error, as with bash's `failglob`. `cd`,
+  `lcd` and `df` need exactly one match.
+- `mkdir`, `mv`, `ln` and the destination of `get` and `put` take names as typed.
+
 | Command                    | Description                                                            |
 |----------------------------|------------------------------------------------------------------------|
-| `ls [-l] [path]`           | List a directory, or show a file. `*` and `?` match names. `-l` shows mode, owner, size, time and symlink targets. `dir` is an alias. |
+| `ls [-l] [path]`           | List a directory, or show a file. `-l` shows mode, owner, size, time and symlink targets. `dir` is an alias. |
 | `cd [path]`                | Change remote directory. No argument goes to the export root.          |
 | `pwd`                      | Print the remote working directory.                                    |
 | `lcd [path]`               | Change the local working directory. No argument goes to `$HOME`.       |

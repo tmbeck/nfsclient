@@ -51,7 +51,7 @@ use nfsclient::{Error, Result};
 use super::checksum::{Algo, Hasher};
 use super::format;
 use super::interrupt;
-use super::line::parse_args;
+use super::line::{Word, glob_match, parse_args};
 use super::progress::{LineWriter, Meter, TreeProgress};
 use super::session::{
     CmdFailure, CmdResult, Ctx, Session, io_fail, io_text, is_plain_name, last_node, split_last,
@@ -390,7 +390,7 @@ struct GetPlan {
 }
 
 /// Rewrites the long options get accepts into their letters.
-fn long_options(args: &[String]) -> Vec<String> {
+fn long_options(args: &[Word]) -> Vec<Word> {
     let mut done = false;
     args.iter()
         .map(|a| {
@@ -402,12 +402,12 @@ fn long_options(args: &[String]) -> Vec<String> {
                     done = true;
                     a.clone()
                 }
-                "--keep-going" => "-k".to_string(),
-                "--verify" => "-V".to_string(),
-                "--no-clobber" => "-n".to_string(),
-                "--continue" => "-c".to_string(),
-                "--recursive" => "-r".to_string(),
-                "--preserve" => "-p".to_string(),
+                "--keep-going" => "-k".into(),
+                "--verify" => "-V".into(),
+                "--no-clobber" => "-n".into(),
+                "--continue" => "-c".into(),
+                "--recursive" => "-r".into(),
+                "--preserve" => "-p".into(),
                 _ => a.clone(),
             }
         })
@@ -417,7 +417,7 @@ fn long_options(args: &[String]) -> Vec<String> {
 impl Session {
     pub(super) fn cmd_get(
         &mut self,
-        args: &[String],
+        args: &[Word],
         out: &mut dyn Write,
         err: &mut dyn Write,
     ) -> CmdResult<()> {
@@ -438,7 +438,7 @@ impl Session {
         };
         let recursive = flags.has('r');
         let to_stdout = local == Some("-");
-        let patterns = remotes.iter().any(|r| super::line::is_pattern(r));
+        let patterns = remotes.iter().any(Word::is_pattern);
         if to_stdout && (recursive || remotes.len() > 1 || patterns) {
             return Err(usage(CMD, "only one file can be written to stdout"));
         }
@@ -604,7 +604,7 @@ impl Session {
         Ok(())
     }
 
-    pub(super) fn cmd_put(&mut self, args: &[String], err: &mut dyn Write) -> CmdResult<()> {
+    pub(super) fn cmd_put(&mut self, args: &[Word], err: &mut dyn Write) -> CmdResult<()> {
         const CMD: &str = "put";
         let args = long_options(args);
         let flags = parse_args(&args, "rcnkV").map_err(|m| usage(CMD, m))?;
@@ -620,7 +620,7 @@ impl Session {
             [l] => (std::slice::from_ref(l), None),
             [ls @ .., r] => (ls, Some(r.as_str())),
         };
-        let patterns = locals.iter().any(|l| super::line::is_pattern(l));
+        let patterns = locals.iter().any(Word::is_pattern);
         let mut sources = Vec::new();
         let mut failures = Vec::new();
         for local in locals {
@@ -659,31 +659,22 @@ impl Session {
         fail_summary(CMD, &failures, err)
     }
 
-    /// Expands `*` and `?` in the last component of a local path into the
-    /// matching names (sorted), as [`Session::expand`] does for remote paths.
-    fn expand_local(&self, cmd: &str, pattern: &str) -> CmdResult<Vec<String>> {
-        use super::line::{glob_match, is_pattern};
-        if !is_pattern(pattern) {
+    /// Expands unquoted `*` and `?` in the last component of a local path into
+    /// the matching names (sorted), as [`Session::expand`] does for remote paths.
+    pub(super) fn expand_local(&self, cmd: &str, pattern: &Word) -> CmdResult<Vec<String>> {
+        let Some((dir, glob)) = pattern
+            .split_pattern()
+            .map_err(|m| CmdFailure::new(cmd, Some(pattern), m))?
+        else {
             return Ok(vec![pattern.to_string()]);
-        }
-        let (dir, pat) = match pattern.rfind('/') {
-            Some(i) => (&pattern[..=i], &pattern[i + 1..]),
-            None => ("", pattern),
         };
-        if is_pattern(dir) {
-            return Err(CmdFailure::new(
-                cmd,
-                Some(pattern),
-                "wildcards are only supported in the last path component",
-            ));
-        }
         let path = self.local_path(if dir.is_empty() { "." } else { dir });
         let rd =
             fs::read_dir(&path).map_err(|e| CmdFailure::new(cmd, Some(pattern), io_text(&e)))?;
         let mut names: Vec<String> = rd
             .flatten()
             .filter_map(|e| e.file_name().into_string().ok())
-            .filter(|n| glob_match(pat, n))
+            .filter(|n| glob_match(&glob, n))
             .collect();
         if names.is_empty() {
             return Err(CmdFailure::new(cmd, Some(pattern), "no match"));
@@ -757,7 +748,7 @@ impl Session {
     /// sha256sum. Errors are reported and the rest are still summed.
     pub(super) fn cmd_sum(
         &mut self,
-        args: &[String],
+        args: &[Word],
         out: &mut dyn Write,
         err: &mut dyn Write,
     ) -> CmdResult<()> {
@@ -1885,10 +1876,7 @@ mod tests {
 
     #[test]
     fn long_options_map_to_letters() {
-        let args: Vec<String> = ["--keep-going", "x", "--", "--no-clobber"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
+        let args = ["--keep-going", "x", "--", "--no-clobber"].map(Word::from);
         assert_eq!(long_options(&args), ["-k", "x", "--", "--no-clobber"]);
     }
 

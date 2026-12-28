@@ -28,6 +28,8 @@ struct Word {
     value: String,
     /// The quote still open at the cursor, if any.
     quote: Option<char>,
+    /// Whether the word has an unquoted `*` or `?`.
+    pattern: bool,
 }
 
 /// The line left of the cursor, split into the current command's completed
@@ -47,6 +49,7 @@ fn scan(line: &str) -> Scan {
             start: i,
             value: String::new(),
             quote: None,
+            pattern: false,
         })
     }
 
@@ -94,7 +97,11 @@ fn scan(line: &str) -> Scan {
                 word_at(&mut cur, i);
                 open = Some(c);
             }
-            _ => word_at(&mut cur, i).value.push(c),
+            _ => {
+                let w = word_at(&mut cur, i);
+                w.pattern |= matches!(c, '*' | '?');
+                w.value.push(c);
+            }
         }
     }
     let word = match cur {
@@ -106,6 +113,7 @@ fn scan(line: &str) -> Scan {
             start: line.len(),
             value: String::new(),
             quote: None,
+            pattern: false,
         },
     };
     Scan { words, word }
@@ -172,10 +180,9 @@ struct Item {
 
 /// Whether a name can be typed back in and read by the line parser.
 fn usable(name: &str, quote: Option<char>) -> bool {
-    !name.contains(['*', '?'])
-        && !name
-            .chars()
-            .any(|c| c.is_control() || crate::text::is_spoofing_format_char(c))
+    !name
+        .chars()
+        .any(|c| c.is_control() || crate::text::is_spoofing_format_char(c))
         && !(quote == Some('\'') && name.contains('\''))
 }
 
@@ -193,7 +200,7 @@ fn escape(quote: Option<char>, text: &str) -> String {
             // Single quotes take everything literally; `usable` drops names with a quote.
             Some(_) => out.push(c),
             None => {
-                if matches!(c, ' ' | '\t' | '\n' | ';' | '\\' | '\'' | '"') {
+                if matches!(c, ' ' | '\t' | '\n' | ';' | '\\' | '\'' | '"' | '*' | '?') {
                     out.push('\\');
                 }
                 out.push(c);
@@ -264,6 +271,10 @@ impl ShellHelper {
 
     fn plan(&self, scan: &Scan) -> Option<Vec<Pair>> {
         let word = &scan.word;
+        // A name put in place of a pattern would change what it matches.
+        if word.pattern {
+            return None;
+        }
         let Some(cmd) = scan.words.first() else {
             let items = COMMANDS
                 .iter()
@@ -388,7 +399,8 @@ mod tests {
             Word {
                 start: 4,
                 value: "my fi".into(),
-                quote: Some('\'')
+                quote: Some('\''),
+                pattern: false,
             }
         );
         let s = scan(r"mv a\ b c");
@@ -428,7 +440,15 @@ mod tests {
     #[test]
     fn escaping_matches_the_line_parser() {
         use super::super::line::parse_script;
-        for name in ["a b", "x;y", "q'uote", "d\"q", "back\\slash", "plain"] {
+        for name in [
+            "a b",
+            "x;y",
+            "q'uote",
+            "d\"q",
+            "back\\slash",
+            "a*b?",
+            "plain",
+        ] {
             let line = format!("cat {}", escape(None, name));
             let cmds = parse_script(&line).unwrap();
             assert_eq!(cmds[0][1], name, "{line}");
@@ -440,8 +460,6 @@ mod tests {
 
     #[test]
     fn unusable_names_are_dropped() {
-        assert!(!usable("a*b", None));
-        assert!(!usable("what?", None));
         assert!(!usable("it's", Some('\'')));
         assert!(usable("it's", None), "unquoted names escape their quotes");
         assert!(!usable("tab\there", None));
@@ -457,6 +475,7 @@ mod tests {
             start: 0,
             value: String::new(),
             quote: Some('"'),
+            pattern: false,
         };
         let pairs = make_pairs(
             &word,
@@ -477,6 +496,7 @@ mod tests {
             start: 0,
             value: "a".into(),
             quote: None,
+            pattern: false,
         };
         let pairs = make_pairs(
             &word,
